@@ -3,6 +3,7 @@ clash-config/
 !tests/e2e/clash-config/
 # 离线安装包体积大，不进仓库
 packages/*.dmg
+packages/.update.*
 .DS_Store
 __pycache__/
 out/

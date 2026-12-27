@@ -5,8 +5,6 @@ permissions:
   contents: read
 env:
   RUN: env -i HOME=/Users/runner USER=runner LOGNAME=runner TERM=xterm LANG=en_US.UTF-8 PATH=/usr/bin:/bin:/usr/sbin:/sbin
-  DMG_URL: https://github.com/clash-verge-rev/clash-verge-rev/releases/download/v2.6.0/Clash.Verge_2.6.0_aarch64.dmg
-  DMG_SHA: e0360833025103b036bd9b2f3480290f977046139e97f82926602da943c13bd4
 jobs:
   install:
     runs-on: macos-26
@@ -15,9 +13,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: 放入离线包和测试配置
         run: |
-          mkdir -p packages ~/ai-toolkit-private
-          curl -fsSL --retry 3 -o packages/Clash.Verge_2.6.0_aarch64.dmg "$DMG_URL"
-          echo "$DMG_SHA  packages/Clash.Verge_2.6.0_aarch64.dmg" | shasum -a 256 -c
+          mkdir -p out ~/ai-toolkit-private; set -o pipefail
+          # 用官方最新版测；第二次运行应当跳过
+          /bin/bash install.sh --update-package 2>&1 | tee out/0-package.log
+          /bin/bash install.sh --update-package 2>&1 | tee -a out/0-package.log | grep '已是最新版'
+          ls packages | tee -a out/0-package.log
           cp -R tests/e2e/clash-config ~/ai-toolkit-private/
       - name: 清成接近新电脑的状态
         run: |

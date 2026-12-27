@@ -31,7 +31,8 @@ RULES = [
     ("节点链接", re.compile(r"\b(?:vless|vmess|trojan|ssr?|hysteria2?|hy2|tuic)://[\w%]", re.I)),
     ("UUID", re.compile(r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b", re.I)),
     ("私钥", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY")),
-    ("邮箱", re.compile(r"\b[\w.+-]+@(?!users\.noreply\.github\.com\b|example\.com\b)[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b", re.I)),
+    # noreply@github.com 是 GitHub 自己的公用地址，它为合并请求自动生成的提交都用这个，不算个人信息
+    ("邮箱", re.compile(r"\b(?!noreply@github\.com\b)[\w.+-]+@(?!users\.noreply\.github\.com\b|example\.com\b)[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b", re.I)),
     ("用户目录", re.compile(r"/(?:Users|home)/(?!you\b|runner\b|Shared\b)\w+")),
 ]
 # 仓库地址里的用户名本来就是公开的，不算个人标识

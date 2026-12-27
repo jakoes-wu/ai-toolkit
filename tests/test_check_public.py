@@ -70,6 +70,10 @@ class T(unittest.TestCase):
         self.assertIn("提交说明", self.scan("--history")[1])
         self.git("commit", "--amend", "-qm", "ok", "--reset-author", email=BAD["邮箱"])
         self.assertIn("作者", self.scan("--history")[1])
+        self.git("commit", "--amend", "-qm", "ok", "--reset-author", email="noreply" + "@" + "github.com")
+        self.assertNotIn("邮箱", self.scan("--history")[1])
+        self.git("commit", "--amend", "-qm", "ok", "--reset-author", email="me.noreply" + "@" + "github.com")
+        self.assertIn("邮箱", self.scan("--history")[1])
 
 
 if __name__ == "__main__":

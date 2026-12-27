@@ -1,7 +1,7 @@
 # 平台：macOS，Apple 芯片（M1 及以后）。由 install.sh 按 --platform 加载，不能单独运行。
 # 支持新系统时照着新增一个同类文件，实现这些函数：
 #   platform_check、platform_base、platform_install_codex、platform_cleanup、
-#   clash_installed、clash_install、clash_ready、clash_verify；并设置 PKG_BIN、CLASH_REASON、CLASH_PLANNED。
+#   clash_installed、clash_install、clash_ready、clash_verify、clash_update_package；并设置 PKG_BIN、CLASH_REASON、CLASH_PLANNED。
 
 PKG_BIN=/opt/homebrew/bin   # 包管理器放命令的目录
 
@@ -9,7 +9,8 @@ platform_check() {
   [ "$(uname -s)" = Darwin ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = 1 ] ||
     die '这台电脑不是 Apple 芯片的 Mac，平台 macos-arm64 不适用' 3
   if [ "$(id -u)" = 0 ]; then die '不要用 sudo 或 root 运行，请用平时登录的用户' 3; fi
-  if [ "$CHECK_ONLY" = 0 ] && [[ " $(id -Gn) " != *' admin '* ]]; then
+  # 只检查、只下载离线包都不需要管理员权限
+  if [ "$CHECK_ONLY" = 0 ] && [ "$UPDATE_PACKAGE" = 0 ] && [[ " $(id -Gn) " != *' admin '* ]]; then
     die '当前用户不是管理员，装不了应用和后台服务' 3
   fi
 }
@@ -90,13 +91,23 @@ verify_app() {
 
 file_version() { basename "$1" | sed -nE 's/^Clash\.Verge_([0-9][0-9A-Za-z.-]*)_aarch64\.dmg$/\1/p'; }
 
+# 查找安装包的函数共用这四个变量返回结果，每次查找前必须清空，否则会把上一个来源的版本当成这次的结果
+clear_source() { SRC_KIND=''; SRC_AT=''; SRC_VER=''; SRC_SHA=''; }
+
 # 决定安装包从哪来：指定地址 > 离线包 > GitHub。结果放在 SRC_KIND / SRC_AT / SRC_VER / SRC_SHA
 find_source() {
-  local f v json
-  SRC_KIND=''; SRC_AT=''; SRC_VER=''; SRC_SHA=''
   if [ -n "$CLASH_URL" ]; then
+    clear_source
     SRC_KIND='指定地址'; SRC_AT="$CLASH_URL"; SRC_VER=$(file_version "${CLASH_URL%%\?*}"); return 0
   fi
+  find_offline
+  if [ -z "$SRC_AT" ]; then find_latest; fi
+}
+
+# packages/ 里版本最高的离线包；没有时 SRC_AT 为空
+find_offline() {
+  local f v
+  clear_source
   for f in "$PKG_DIR"/Clash.Verge_*_aarch64.dmg; do
     if [ ! -f "$f" ]; then continue; fi
     v=$(file_version "$f")
@@ -104,8 +115,12 @@ find_source() {
       SRC_KIND='离线包'; SRC_AT="$f"; SRC_VER="$v"
     fi
   done
-  if [ -n "$SRC_AT" ]; then return 0; fi
+}
 
+# GitHub 上的最新版；查不到时 SRC_AT 为空
+find_latest() {
+  local json
+  clear_source
   SRC_KIND='GitHub'
   json=$(curl -fsSL -m 20 --retry 3 --retry-all-errors "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null || true)
   if [ -n "$json" ]; then
@@ -130,9 +145,37 @@ EOT
   fi
 }
 
+# 把 SRC_* 指向的安装包取到指定文件，有官方校验值就核对。
+# 本函数和 open_dmg 必须直接调用，不能放进 $(...)、if 或 ||：否则失败时停不下来，或临时目录清不掉
+fetch_dmg() {
+  local dmg="$1" got
+  if [ "$SRC_KIND" = 离线包 ]; then
+    # 复制一份再打开：同一个文件如果已在访达里打开，再挂载会拿不到指定的位置
+    cp "$SRC_AT" "$dmg" || die '复制离线包失败，请检查磁盘空间'
+  else
+    say "下载 ${SRC_AT}（约 80 MB）"
+    curl -fL --proto '=https' --proto-redir '=https' --retry 3 --retry-all-errors --connect-timeout 20 \
+      --speed-limit 1000 --speed-time 60 --progress-bar -o "$dmg" "$SRC_AT" || die '下载失败，请检查地址和网络后重跑'
+    if [ -n "$SRC_SHA" ]; then
+      got=$(shasum -a 256 "$dmg" | cut -d' ' -f1)
+      [ "$got" = "$SRC_SHA" ] || die '安装包校验值与官方公布的不一致，已停止'
+      pass '安装包校验值与官方一致'
+    fi
+  fi
+}
+
+# 打开安装包并核对官方签名。成功后应用在 $CLASH_MNT 下，由调用方卸载
+open_dmg() {
+  mkdir "$CLASH_TMP/mnt"
+  hdiutil attach "$1" -nobrowse -readonly -quiet -mountpoint "$CLASH_TMP/mnt" </dev/null || die '打不开安装包，文件可能不完整'
+  CLASH_MNT="$CLASH_TMP/mnt"
+  verify_app "$CLASH_MNT/Clash Verge.app" || die "安装包里的应用没有通过官方签名核对，没有安装。系统给的原因：${SIGN_ERR}"
+  pass '应用签名是官方的'
+}
+
 install_app() {
   step '安装 Clash Verge'
-  local cur='' dmg got ver new old
+  local cur='' dmg ver new old
   if [ -d "$APP" ]; then cur=$(app_version "$APP"); fi
   find_source
   if [ -z "$SRC_AT" ]; then
@@ -149,24 +192,8 @@ install_app() {
 
   CLASH_TMP=$(mktemp -d "${TMPDIR:-/tmp}/ai-toolkit.XXXXXX")
   dmg="$CLASH_TMP/app.dmg"
-  if [ "$SRC_KIND" = 离线包 ]; then
-    # 复制一份再打开：同一个文件如果已在访达里打开，再挂载会拿不到指定的位置
-    cp "$SRC_AT" "$dmg" || die '复制离线包失败，请检查磁盘空间'
-  else
-    say "下载 ${SRC_AT}（约 80 MB）"
-    curl -fL --proto '=https' --proto-redir '=https' --retry 3 --retry-all-errors --connect-timeout 20 \
-      --speed-limit 1000 --speed-time 60 --progress-bar -o "$dmg" "$SRC_AT" || die '下载失败，请检查地址和网络后重跑'
-    if [ -n "$SRC_SHA" ]; then
-      got=$(shasum -a 256 "$dmg" | cut -d' ' -f1)
-      [ "$got" = "$SRC_SHA" ] || die '安装包校验值与官方公布的不一致，已停止'
-      pass '安装包校验值与官方一致'
-    fi
-  fi
-  mkdir "$CLASH_TMP/mnt"
-  hdiutil attach "$dmg" -nobrowse -readonly -quiet -mountpoint "$CLASH_TMP/mnt" </dev/null || die '打不开安装包，文件可能不完整'
-  CLASH_MNT="$CLASH_TMP/mnt"
-  verify_app "$CLASH_MNT/Clash Verge.app" || die "安装包里的应用没有通过官方签名核对，没有安装。系统给的原因：${SIGN_ERR}"
-  pass '应用签名是官方的'
+  fetch_dmg "$dmg"
+  open_dmg "$dmg"
   # 文件名可以随便改，以应用自报的版本为准，避免降级
   ver=$(app_version "$CLASH_MNT/Clash Verge.app")
   if [ -n "$cur" ] && version_ge "$cur" "$ver"; then
@@ -189,6 +216,59 @@ install_app() {
   rm -rf "$old"
   platform_cleanup
   ok "Clash Verge ${ver} 已安装"
+}
+
+# 移到废纸篓。macOS 15 起系统自带 trash；更早的系统直接移动，同名的加上时间，不覆盖废纸篓里原有的文件
+move_to_trash() {
+  if command -v trash >/dev/null; then trash "$1" >/dev/null 2>&1; return; fi
+  local to; to="$HOME/.Trash/$(basename "$1")"
+  if [ -e "$to" ]; then to="$to.$(date +%Y%m%d_%H%M%S)"; fi
+  mv -n "$1" "$to" 2>/dev/null && [ ! -e "$1" ]
+}
+
+# 把 packages/ 里的离线包更新到官方最新版。只动离线包，不碰已安装的 Clash、它的配置和后台服务
+clash_update_package() {
+  step '更新 Clash 离线包'
+  local have have_at got ver to f v
+  find_offline; have="$SRC_VER"; have_at="$SRC_AT"
+  find_latest
+  if [ -z "$SRC_AT" ]; then die '查不到最新版本，离线包没有改动。请确认能打开 github.com 后重跑'; fi
+  say "现有离线包：${have:-没有}；官方最新版：${SRC_VER}"
+  if [ -n "$have" ] && [ "$have" = "$SRC_VER" ]; then
+    if [ -z "$SRC_SHA" ]; then skip '已是最新版（没有取到官方校验值，只比较了版本号）'; return 0; fi
+    got=$(shasum -a 256 "$have_at" | cut -d' ' -f1)
+    if [ "$got" = "$SRC_SHA" ]; then skip '已是最新版，校验值与官方一致'; return 0; fi
+    warn '现有离线包与官方校验值不一致，可能已损坏，需要重新下载'
+  elif [ -n "$have" ] && version_ge "$have" "$SRC_VER"; then
+    skip "现有离线包 ${have} 比官方最新版 ${SRC_VER} 还新；要换成官方最新版，请先删掉 ${have_at}"; return 0
+  fi
+  to="$PKG_DIR/Clash.Verge_${SRC_VER}_aarch64.dmg"
+  todo "下载 Clash Verge ${SRC_VER} 到 ${to}" || return 0
+
+  say '核对通过之前不会改动原有离线包'
+  mkdir -p "$PKG_DIR"
+  # 临时目录必须和目标在同一个磁盘：最后改名才是一步到位，中断时不会留下半个安装包
+  CLASH_TMP=$(mktemp -d "$PKG_DIR/.update.XXXXXX")
+  fetch_dmg "$CLASH_TMP/app.dmg"
+  open_dmg "$CLASH_TMP/app.dmg"
+  ver=$(app_version "$CLASH_MNT/Clash Verge.app")
+  [ "$ver" = "$SRC_VER" ] || die "安装包里的版本是 ${ver:-未知}，不是 ${SRC_VER}，没有放入"
+  # 先卸载再改名；不能用 platform_cleanup，它会连刚下载的文件一起删掉
+  hdiutil detach "$CLASH_MNT" -quiet >/dev/null 2>&1 || hdiutil detach "$CLASH_MNT" -force -quiet >/dev/null 2>&1 ||
+    die '安装包卸载不掉，没有放入，请重跑'
+  CLASH_MNT=''
+  chmod 644 "$CLASH_TMP/app.dmg"
+  mv -f "$CLASH_TMP/app.dmg" "$to" || die "放不进 ${PKG_DIR}，请检查权限"
+  platform_cleanup
+  ok "离线包已更新：${to}"
+
+  # 安装时总是用版本最高的离线包，旧的移不走也不影响使用，所以只提醒
+  for f in "$PKG_DIR"/Clash.Verge_*_aarch64.dmg; do
+    v=$(file_version "$f")
+    if [ ! -f "$f" ] || [ -z "$v" ] || version_ge "$v" "$SRC_VER"; then continue; fi
+    if move_to_trash "$f"; then say "旧离线包 ${v} 已移到废纸篓"; else warn "旧离线包移不到废纸篓，可以手动删除：${f}"; fi
+  done
+  say '要升级已安装的 Clash，请运行：bash install.sh --only clash'
 }
 
 svc_running() {

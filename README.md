@@ -66,6 +66,7 @@ repository. The export tool refuses to write inside a git repository.
 | `--clash-url URL` | Download Clash Verge from this https address; the signature is still checked |
 | `--clash-config DIR` | Where the exported Clash settings are |
 | `--force-import` | Replace the current Clash settings, after backing them up |
+| `--update-package` | Only download the latest official Clash Verge package into `packages/` for offline installs; the installed Clash is left alone |
 | `--claude LIST`, `--codex LIST` | Accounts to create |
 | `--lang zh\|en` | Message language of agent-net-guard and multi-claude; asked if omitted, Chinese by default |
 | `--platform NAME` | Reserved for other systems; only `macos-arm64` exists |
