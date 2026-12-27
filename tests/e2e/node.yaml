@@ -1,0 +1,8 @@
+# 测试机上的本地代理，充当“节点”。绑定物理网卡并自带 DNS，避免它自己的流量又进 Clash 造成死循环。
+mode: direct
+log-level: info
+ipv6: false
+interface-name: __IFACE__
+dns: {enable: true, ipv6: false, enhanced-mode: redir-host, nameserver: [8.8.8.8, 1.1.1.1]}
+listeners:
+- {name: ss-in, type: shadowsocks, listen: 127.0.0.1, port: 18388, cipher: aes-128-gcm, password: demo-only, udp: true}

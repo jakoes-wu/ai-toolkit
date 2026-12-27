@@ -1,0 +1,23 @@
+current: demoLocal001
+items:
+- uid: Merge
+  type: merge
+  name: null
+  file: Merge.yaml
+  updated: 1700000000
+- uid: Script
+  type: script
+  name: null
+  file: Script.js
+  updated: 1700000000
+- uid: demoLocal001
+  type: local
+  name: demo
+  file: demoLocal001.yaml
+  desc: ''
+  selected:
+  - name: GLOBAL
+    now: demo-exit
+  - name: demo-exit
+    now: demo-node
+  updated: 1700000000

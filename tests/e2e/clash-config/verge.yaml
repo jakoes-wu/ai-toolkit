@@ -1,0 +1,8 @@
+language: zh
+clash_core: verge-mihomo
+enable_tun_mode: true
+enable_silent_start: true
+enable_system_proxy: false
+enable_dns_settings: true
+enable_builtin_enhanced: true
+verge_mixed_port: 7897

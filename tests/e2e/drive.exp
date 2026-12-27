@@ -1,0 +1,16 @@
+# 模拟用户在终端里回答提问。用法：expect drive.exp <脚本> [参数...]
+set timeout 420
+set bad 0
+eval spawn /bin/bash $argv
+expect {
+  "RETURN*continue" { send "\r"; exp_continue }
+  -re {现在登录[^\n]*\[Y/n\]} { send "n\r"; exp_continue }
+  -re {\[Y/n\]} { send "\r"; exp_continue }
+  -re {\[y/N\]} { puts "DRIVE_UNEXPECTED_DEFAULT_NO"; set bad 98; send "n\r"; exp_continue }
+  "work,personal" { send "work\r"; exp_continue }
+  timeout { puts "DRIVE_TIMEOUT"; exit 99 }
+  eof {}
+}
+lassign [wait] pid spawnid os_err rc
+if {$rc == 0 && $bad} { exit $bad }
+exit $rc

@@ -1,0 +1,8 @@
+# 含节点连接凭据，不得进仓库（测试用的虚构配置除外）
+clash-config/
+!tests/e2e/clash-config/
+# 离线安装包体积大，不进仓库
+packages/*.dmg
+.DS_Store
+__pycache__/
+out/

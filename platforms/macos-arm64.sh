@@ -1,0 +1,379 @@
+# 平台：macOS，Apple 芯片（M1 及以后）。由 install.sh 按 --platform 加载，不能单独运行。
+# 支持新系统时照着新增一个同类文件，实现这些函数：
+#   platform_check、platform_base、platform_install_codex、platform_cleanup、
+#   clash_installed、clash_install、clash_ready、clash_verify；并设置 PKG_BIN、CLASH_REASON、CLASH_PLANNED。
+
+PKG_BIN=/opt/homebrew/bin   # 包管理器放命令的目录
+
+platform_check() {
+  [ "$(uname -s)" = Darwin ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = 1 ] ||
+    die '这台电脑不是 Apple 芯片的 Mac，平台 macos-arm64 不适用' 3
+  if [ "$(id -u)" = 0 ]; then die '不要用 sudo 或 root 运行，请用平时登录的用户' 3; fi
+  if [ "$CHECK_ONLY" = 0 ] && [[ " $(id -Gn) " != *' admin '* ]]; then
+    die '当前用户不是管理员，装不了应用和后台服务' 3
+  fi
+}
+
+platform_base() {
+  step '安装 Homebrew 和命令行工具'
+  if [ -x "$PKG_BIN/brew" ]; then
+    skip 'Homebrew 已安装'
+  elif todo '安装 Homebrew（要输入开机密码，并按一次回车确认）'; then
+    local f; f=$(mktemp)
+    curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh -o "$f"
+    /bin/bash "$f"
+    rm -f "$f"
+    [ -x "$PKG_BIN/brew" ] || die 'Homebrew 没有装上'
+    ok 'Homebrew 已安装'
+  fi
+  # 守护用系统的 /usr/bin/python3 运行，没有命令行工具它就起不来。
+  if xcode-select -p >/dev/null 2>&1; then
+    skip '命令行工具已安装'
+  elif todo '安装命令行工具'; then
+    xcode-select --install || true
+    die '请在弹出的窗口里点“安装”，装完后重新运行本脚本'
+  fi
+
+  step '安装 pipx'
+  if real_cmd pipx >/dev/null; then
+    skip 'pipx 已安装'
+  elif todo 'brew install pipx'; then
+    "$PKG_BIN/brew" install pipx
+    ok 'pipx 已安装'
+  fi
+}
+
+platform_install_codex() { "$PKG_BIN/brew" install --cask codex; }
+
+# ---------------- Clash Verge Rev ----------------
+
+APP="${CLASH_APP_PATH:-/Applications/Clash Verge.app}"   # 环境变量只给测试用
+DATA="$HOME/Library/Application Support/io.github.clash-verge-rev.clash-verge-rev"
+STATE="$HOME/.config/ai-toolkit"
+IMPORT_MARK="$STATE/imported.sha256"
+REPO=clash-verge-rev/clash-verge-rev
+TEAM=JPH3Z7PPBB                         # 官方发布者的苹果开发者编号，用来确认安装包没被换过
+SVC=io.github.clash-verge-rev.clash-verge-rev.service
+SVC_BIN="/Library/PrivilegedHelperTools/$SVC.bundle/Contents/MacOS/clash-verge-service"
+SOCK="${AGENT_NET_GUARD_SOCK:-/var/run/clash-verge-service/users/$(id -u)/verge-mihomo.sock}"
+CLASH_TMP=''; CLASH_MNT=''; SIGN_ERR=''; CLASH_REASON=''; CLASH_PLANNED=0
+
+platform_cleanup() {
+  if [ -n "$CLASH_MNT" ]; then hdiutil detach "$CLASH_MNT" -quiet >/dev/null 2>&1 || true; CLASH_MNT=''; fi
+  if [ -n "$CLASH_TMP" ]; then rm -rf "$CLASH_TMP"; CLASH_TMP=''; fi
+}
+
+app_running() { pgrep -xq clash-verge; }
+quit_app() {
+  app_running || return 0
+  say '[执行] 退出正在运行的 Clash Verge（会短暂断网）'
+  osascript -e 'quit app id "io.github.clash-verge-rev.clash-verge-rev"' >/dev/null 2>&1 || true
+  local i=0
+  while app_running; do
+    i=$((i + 1)); if [ "$i" -gt 20 ]; then die '20 秒内没有退出，请手动退出 Clash Verge 后重跑'; fi
+    sleep 1
+  done
+}
+
+app_version() { defaults read "$1/Contents/Info" CFBundleShortVersionString 2>/dev/null || true; }
+
+# 确认是官方签名、内容完整。不通过时系统给的原因放在 SIGN_ERR。
+# 先把输出收进变量再判断：严格模式下“命令 | grep -q”匹配到就提前退出，前面的命令可能因此被判失败，
+# 电脑忙的时候会把正常的安装包误判成不是官方的。
+verify_app() {
+  local out
+  SIGN_ERR=$(trap - ERR; codesign --verify --deep --strict "$1" 2>&1) || return 1
+  out=$(trap - ERR; codesign -dv "$1" 2>&1) || { SIGN_ERR="$out"; return 1; }
+  if grep -qx "TeamIdentifier=$TEAM" <<<"$out"; then return 0; fi
+  SIGN_ERR='开发者编号不是官方的'; return 1
+}
+
+file_version() { basename "$1" | sed -nE 's/^Clash\.Verge_([0-9][0-9A-Za-z.-]*)_aarch64\.dmg$/\1/p'; }
+
+# 决定安装包从哪来：指定地址 > 离线包 > GitHub。结果放在 SRC_KIND / SRC_AT / SRC_VER / SRC_SHA
+find_source() {
+  local f v json
+  SRC_KIND=''; SRC_AT=''; SRC_VER=''; SRC_SHA=''
+  if [ -n "$CLASH_URL" ]; then
+    SRC_KIND='指定地址'; SRC_AT="$CLASH_URL"; SRC_VER=$(file_version "${CLASH_URL%%\?*}"); return 0
+  fi
+  for f in "$PKG_DIR"/Clash.Verge_*_aarch64.dmg; do
+    if [ ! -f "$f" ]; then continue; fi
+    v=$(file_version "$f")
+    if [ -n "$v" ] && { [ -z "$SRC_VER" ] || version_ge "$v" "$SRC_VER"; }; then
+      SRC_KIND='离线包'; SRC_AT="$f"; SRC_VER="$v"
+    fi
+  done
+  if [ -n "$SRC_AT" ]; then return 0; fi
+
+  SRC_KIND='GitHub'
+  json=$(curl -fsSL -m 20 --retry 3 --retry-all-errors "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null || true)
+  if [ -n "$json" ]; then
+    # 只输出三个校验过格式的字段，用空格分开
+    read -r SRC_VER SRC_AT SRC_SHA <<EOT
+$(printf '%s' "$json" | /usr/bin/perl -MJSON::PP -0777 -ne '
+      my $r = eval { decode_json($_) } or exit;
+      my ($a) = grep { $_->{name} =~ /_aarch64\.dmg$/ } @{ $r->{assets} || [] } or exit;
+      my ($v) = ($r->{tag_name} || "") =~ /^v?([0-9][0-9A-Za-z.\-]*)$/ or exit;
+      my ($s) = ($a->{digest} || "") =~ /^sha256:([0-9a-f]{64})$/;
+      my $u = $a->{browser_download_url};
+      print "$v $u " . ($s || "") if $u =~ m{^https://github\.com/[\w./\-]+$};' || true)
+EOT
+  fi
+  if [ -z "$SRC_AT" ]; then
+    # 接口有访问次数限制，取不到时用发布页的跳转地址（没有校验值，靠签名把关）
+    SRC_VER=$(curl -fsSI -m 20 --retry 3 --retry-all-errors "https://github.com/$REPO/releases/latest" 2>/dev/null |
+      tr -d '\r' | sed -nE 's#^[Ll]ocation: .*/tag/v([0-9][0-9A-Za-z.-]*)$#\1#p' || true)
+    if [ -n "$SRC_VER" ]; then
+      SRC_AT="https://github.com/$REPO/releases/download/v$SRC_VER/Clash.Verge_${SRC_VER}_aarch64.dmg"
+    fi
+  fi
+}
+
+install_app() {
+  step '安装 Clash Verge'
+  local cur='' dmg got ver new old
+  if [ -d "$APP" ]; then cur=$(app_version "$APP"); fi
+  find_source
+  if [ -z "$SRC_AT" ]; then
+    if [ -z "$cur" ]; then die "查不到最新版本。请确认能打开 github.com，或把安装包放进 ${PKG_DIR} 后重跑"; fi
+    skip "查不到最新版本，继续用已安装的 ${cur}"; return 0
+  fi
+  if [ -n "$cur" ] && [ -n "$SRC_VER" ] && version_ge "$cur" "$SRC_VER"; then
+    skip "已安装 Clash Verge ${cur}，不低于${SRC_KIND}的 ${SRC_VER}"; return 0
+  fi
+  if [ -n "$cur" ] && [ -z "$CLASH_URL" ] && ! ask_yes "已安装 ${cur}，是否升级到 ${SRC_VER}（来自${SRC_KIND}）？"; then
+    skip "保留现有版本 ${cur}"; return 0
+  fi
+  todo "安装 Clash Verge ${SRC_VER:-（版本待确认）}，来源：${SRC_KIND}" || return 0
+
+  CLASH_TMP=$(mktemp -d "${TMPDIR:-/tmp}/ai-toolkit.XXXXXX")
+  dmg="$CLASH_TMP/app.dmg"
+  if [ "$SRC_KIND" = 离线包 ]; then
+    # 复制一份再打开：同一个文件如果已在访达里打开，再挂载会拿不到指定的位置
+    cp "$SRC_AT" "$dmg" || die '复制离线包失败，请检查磁盘空间'
+  else
+    say "下载 ${SRC_AT}（约 80 MB）"
+    curl -fL --proto '=https' --proto-redir '=https' --retry 3 --retry-all-errors --connect-timeout 20 \
+      --speed-limit 1000 --speed-time 60 --progress-bar -o "$dmg" "$SRC_AT" || die '下载失败，请检查地址和网络后重跑'
+    if [ -n "$SRC_SHA" ]; then
+      got=$(shasum -a 256 "$dmg" | cut -d' ' -f1)
+      [ "$got" = "$SRC_SHA" ] || die '安装包校验值与官方公布的不一致，已停止'
+      pass '安装包校验值与官方一致'
+    fi
+  fi
+  mkdir "$CLASH_TMP/mnt"
+  hdiutil attach "$dmg" -nobrowse -readonly -quiet -mountpoint "$CLASH_TMP/mnt" </dev/null || die '打不开安装包，文件可能不完整'
+  CLASH_MNT="$CLASH_TMP/mnt"
+  verify_app "$CLASH_MNT/Clash Verge.app" || die "安装包里的应用没有通过官方签名核对，没有安装。系统给的原因：${SIGN_ERR}"
+  pass '应用签名是官方的'
+  # 文件名可以随便改，以应用自报的版本为准，避免降级
+  ver=$(app_version "$CLASH_MNT/Clash Verge.app")
+  if [ -n "$cur" ] && version_ge "$cur" "$ver"; then
+    platform_cleanup; skip "已安装 ${cur}，不低于安装包里的 ${ver}"; return 0
+  fi
+
+  quit_app
+  # 先完整拷好再换名，中途断电也不会留下半个应用
+  new="$(dirname "$APP")/.clash-verge-new.$$"; old="$(dirname "$APP")/.clash-verge-old.$$"
+  if ! ditto "$CLASH_MNT/Clash Verge.app" "$new" || ! verify_app "$new"; then
+    rm -rf "$new"; die '拷贝到“应用程序”失败'
+  fi
+  if [ -d "$APP" ] && ! mv "$APP" "$old"; then
+    rm -rf "$new"; die '换不下旧版本：请在“系统设置 → 隐私与安全性 → App 管理”里允许“终端”，再重跑'
+  fi
+  if ! mv "$new" "$APP"; then
+    if [ -d "$old" ]; then mv "$old" "$APP" || true; fi
+    die '放不进“应用程序”，已还原'
+  fi
+  rm -rf "$old"
+  platform_cleanup
+  ok "Clash Verge ${ver} 已安装"
+}
+
+svc_running() {
+  local out; out=$(launchctl print "system/$SVC" 2>/dev/null || true)
+  case "$out" in *'state = running'*) return 0 ;; esac; return 1
+}
+
+# 服务必须早于首次启动安装：应用启动时发现没有服务，会自己把 TUN 关掉
+install_service() {
+  step '安装 Clash 后台服务'
+  local res="$APP/Contents/Resources/resources" i=0
+  if cmp -s "$SVC_BIN" "$res/clash-verge-service" && svc_running; then
+    skip '后台服务已安装，版本与应用一致'; return 0
+  fi
+  todo '安装后台服务（会弹出系统密码框，请输入开机密码）' || return 0
+  quit_app
+  # 与应用界面里点“安装服务”是同一个程序、同样的参数
+  "$res/clash-verge-service-install" --prepare-install --gid "$(id -g)" \
+    --prompt '安装 Clash Verge 服务需要管理员权限' \
+    --core verge-mihomo "$APP/Contents/MacOS/verge-mihomo" \
+    --core verge-mihomo-alpha "$APP/Contents/MacOS/verge-mihomo-alpha" </dev/null ||
+    die '后台服务没装上（密码框点了取消，或密码不对），请重跑'
+  while ! svc_running; do
+    i=$((i + 1)); if [ "$i" -gt 20 ]; then die '后台服务装上了但没有运行，请重启电脑后重跑'; fi
+    sleep 1
+  done
+  ok '后台服务已安装并运行'
+}
+
+pack_hash() {
+  (cd "$CONF_DIR" && find . -type f ! -name .DS_Store | LC_ALL=C sort | while IFS= read -r f; do shasum -a 256 "$f"; done) |
+    shasum -a 256 | cut -d' ' -f1
+}
+# Clash 里有没有启用订阅；没有就谈不上代理上网
+has_profile() { [ -f "$DATA/profiles.yaml" ] && grep -E '^current: ' "$DATA/profiles.yaml" | grep -vE '^current: *(null|~|"")? *$' >/dev/null; }
+
+import_conf() {
+  step '导入 Clash 配置'
+  local hash bak secret f
+  if [ ! -f "$CONF_DIR/profiles.yaml" ]; then
+    if has_profile; then skip '没有导出的配置，沿用 Clash 里现有的配置'; return 0; fi
+    skip "没有找到导出的配置（${CONF_DIR}）"
+    warn "以后可以把导出的配置放到 ${CONF_DEFAULT} 重新运行本脚本，或在 Clash 界面里手工导入订阅"
+    return 0
+  fi
+  hash=$(pack_hash)
+  if [ "$FORCE_IMPORT" = 0 ] && [ -f "$DATA/profiles.yaml" ]; then
+    # 导入以后用户换订阅、换节点、改脚本都是正常使用，不能当成“没导入”再覆盖
+    if [ "$(cat "$IMPORT_MARK" 2>/dev/null || true)" = "$hash" ]; then
+      skip '配置已导入过，之后的改动都保留（要还原请加 --force-import）'; return 0
+    fi
+    if grep -qE '^  type: (remote|local)$' "$DATA/profiles.yaml"; then
+      if ! ask_no '这台电脑的 Clash 里已有别的配置，是否覆盖？（会先备份）'; then
+        skip '保留现有配置（要覆盖请加 --force-import）'; return 0
+      fi
+    fi
+  fi
+  say "配置来自 ${CONF_DIR}"
+  todo '导入配置' || return 0
+  quit_app
+  if [ -f "$DATA/profiles.yaml" ]; then
+    bak="$DATA.bak.$(date +%Y%m%d_%H%M%S)"
+    (umask 077; mkdir "$bak") || die '建不了备份目录'
+    for f in profiles profiles.yaml verge.yaml config.yaml dns_config.yaml; do
+      if [ -e "$DATA/$f" ]; then cp -Rp "$DATA/$f" "$bak/" || die '备份失败，没有改动现有配置'; fi
+    done
+    say "原配置已备份到 ${bak}"
+  fi
+  secret=$(openssl rand -hex 16) || die '生成控制密钥失败'
+  # profiles.yaml 放最后写：它在，才说明其它文件都已就位
+  (
+    umask 077
+    mkdir -p "$DATA/profiles" "$STATE" &&
+      cp "$CONF_DIR"/profiles/* "$DATA/profiles/" &&
+      cp "$CONF_DIR/verge.yaml" "$DATA/" &&
+      { [ ! -f "$CONF_DIR/dns_config.yaml" ] || cp "$CONF_DIR/dns_config.yaml" "$DATA/"; } &&
+      sed "s/__RANDOM_SECRET__/$secret/" "$CONF_DIR/config.yaml" > "$DATA/config.yaml" &&
+      cp "$CONF_DIR/profiles.yaml" "$DATA/profiles.yaml" &&
+      printf '%s\n' "$hash" > "$IMPORT_MARK"
+  ) || die '写配置失败'
+  ok '配置已导入'
+}
+
+start_app() {
+  step '启动 Clash Verge'
+  if app_running; then skip 'Clash Verge 已在运行'; return 0; fi
+  if [ "$DRY_RUN" = 0 ] && ! has_profile; then skip '还没有配置，暂不启动'; return 0; fi
+  todo '启动 Clash Verge' || return 0
+  open "$APP" || die '启动失败，请从“应用程序”里手动打开一次后重跑'
+  local i=0
+  while ! curl -s -m 2 -o /dev/null --unix-socket "$SOCK" http://localhost/version; do
+    i=$((i + 1)); if [ "$i" -gt 45 ]; then die '等了 45 秒以上 Clash 仍未就绪，请打开它的窗口看提示，再重跑'; fi
+    if [ $((i % 10)) = 0 ]; then say "[进度] 等 Clash 就绪，已 ${i} 秒"; fi
+    sleep 1
+  done
+  sleep 3   # TUN 网卡和路由比控制接口晚一点建好
+  ok 'Clash Verge 已启动'
+}
+
+clash_installed() { [ -d "$APP" ]; }
+
+clash_install() {
+  install_app
+  if [ "$DRY_RUN" = 1 ] && ! clash_installed; then
+    say '[预览] 将执行：安装后台服务、导入配置并启动'; N_PLAN=$((N_PLAN + 1))
+    # shellcheck disable=SC2034  # 在 lib/tools.sh 的 ai_net_ready 里使用
+    if [ -f "$CONF_DIR/profiles.yaml" ]; then CLASH_PLANNED=1; fi
+    return 0
+  fi
+  install_service
+  import_conf
+  start_app
+}
+
+clash_api() { curl -s -m 5 --noproxy '*' --unix-socket "$SOCK" "http://localhost$1" || true; }
+json_get() { printf '%s' "$1" | plutil -extract "$2" raw -o - - 2>/dev/null || true; }
+
+# Clash 现在能不能接管上网。不能时原因写在 CLASH_REASON；C_MODE、C_DEV 供验证时显示
+clash_ready() {
+  local conf tun iface
+  conf=$(clash_api /configs); CLASH_REASON=''; C_MODE=''; C_DEV=''
+  if [ -z "$conf" ]; then CLASH_REASON='连不上 Clash（没有安装、没有运行，或后台服务没装好）'; return 1; fi
+  C_MODE=$(json_get "$conf" mode); tun=$(json_get "$conf" tun.enable); C_DEV=$(json_get "$conf" tun.device)
+  case "$C_MODE" in
+    rule|global) ;;
+    direct) CLASH_REASON='Clash 处于直连模式，请改成规则或全局模式'; return 1 ;;
+    *) CLASH_REASON="读不到 Clash 运行模式（${C_MODE:-空}）"; return 1 ;;
+  esac
+  if [ "$tun" != true ]; then CLASH_REASON='Clash 的 TUN（虚拟网卡模式）没有开启'; return 1; fi
+  iface=$(route -n get 1.1.1.1 2>/dev/null | awk '/interface:/{print $2}' || true)
+  if [ -z "$C_DEV" ] || [ "$iface" != "$C_DEV" ]; then
+    CLASH_REASON="上网流量没有经过 Clash（走的是 ${iface:-未知}，应为 ${C_DEV:-未知}），请关掉再打开 TUN"; return 1
+  fi
+}
+
+# 查出口 IP：几个网站轮流试，避免某一家打不开就误判。查不到输出空
+exit_ip() {
+  local u ip
+  for u in https://api.ipify.org https://icanhazip.com https://ifconfig.me/ip; do
+    ip=$(curl -4 -s -m 10 "$@" "$u" 2>/dev/null | tr -d ' \r\n' || true)
+    case "$ip" in *[!0-9.]*|'') ;; *.*.*.*) printf '%s' "$ip"; return 0 ;; esac
+  done
+}
+
+# 从总出口一路找到最终选中的节点
+current_node() {
+  clash_api /proxies | /usr/bin/perl -MJSON::PP -0777 -ne 'binmode STDOUT, ":utf8";
+    my $p = (eval { decode_json($_) } || {})->{proxies} || {}; my $n = "GLOBAL";
+    for (1..6) { last unless $p->{$n} && defined $p->{$n}{now}; $n = $p->{$n}{now} } print $n' || true
+}
+
+# 全局扩展脚本里的固定端口，每行“端口 名称”。内核没有列端口的接口，只能读脚本
+fixed_ports() {
+  [ -f "$DATA/profiles/Script.js" ] || return 0
+  /usr/bin/perl -ne 'next if m{^\s*//}; next unless /["\x27]?listen["\x27]?\s*:/;
+    my ($p) = /["\x27]?port["\x27]?\s*:\s*(\d+)/ or next; my ($n) = /["\x27]?name["\x27]?\s*:\s*"([^"]+)"/;
+    print "$p " . ($n || "未命名") . "\n"' "$DATA/profiles/Script.js"
+}
+
+clash_verify() {
+  step '验证 Clash'
+  local ip d p n
+  if verify_app "$APP"; then pass "应用完整，版本 $(app_version "$APP")"; else fail '应用签名不对，可能被改动过，请重装'; fi
+  if ! has_profile; then warn '还没有导入配置，跳过上网验证'; return 0; fi
+  if ! clash_ready; then fail "$CLASH_REASON"; return 0; fi
+  pass "后台服务模式，运行模式：${C_MODE}"
+  pass "TUN 已接管上网流量（${C_DEV}）"
+  # 节点和出口 IP 只显示，不判对错：用哪个节点由用户决定
+  say "[信息] 当前节点：$(current_node)"
+  d=$(mktemp -d)
+  exit_ip --noproxy '*' > "$d/all" &
+  while read -r p n; do
+    if [ -n "$p" ]; then exit_ip -x "http://127.0.0.1:$p" > "$d/$p" & fi
+  done <<EOT
+$(fixed_ports)
+EOT
+  wait
+  ip=$(cat "$d/all")
+  if [ -n "$ip" ]; then pass "能正常上网，出口 IP：${ip}"; else fail '查不到出口 IP，请在 Clash 里换个节点试试'; fi
+  while read -r p n; do
+    if [ -z "$p" ]; then continue; fi
+    ip=$(cat "$d/$p")
+    if [ -n "$ip" ]; then say "[信息] 固定端口 ${p}（${n}）出口 IP：${ip}"; else warn "固定端口 ${p}（${n}）查不到出口 IP"; fi
+  done <<EOT
+$(fixed_ports)
+EOT
+  rm -rf "$d"
+}

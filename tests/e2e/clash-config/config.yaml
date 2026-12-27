@@ -1,0 +1,17 @@
+# 手写的测试配置，全部虚构
+mixed-port: 7897
+log-level: info
+allow-lan: false
+ipv6: false
+mode: global
+external-controller: 127.0.0.1:9097
+secret: __RANDOM_SECRET__
+tun:
+  stack: gvisor
+  device: utun1024
+  auto-route: true
+  auto-detect-interface: true
+  strict-route: false
+  dns-hijack:
+  - any:53
+  - tcp://any:53

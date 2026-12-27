@@ -1,0 +1,22 @@
+name: 问题反馈 / Bug report
+description: 安装或检查出错 / Something failed during install or check
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **贴日志前请先删掉节点名称、出口 IP、订阅地址、账号名和用户名。不要上传 clash-config 目录。**
+        **Remove node names, exit IPs, subscription URLs, account names and your user name before pasting logs. Never upload the clash-config directory.**
+  - type: input
+    attributes: {label: macOS 版本 / macOS version}
+    validations: {required: true}
+  - type: input
+    attributes: {label: 运行的命令 / Command}
+    validations: {required: true}
+  - type: textarea
+    attributes: {label: "以 [失败] 或 [不通过] 开头的行及其前后几行 / Lines around [失败] or [不通过]", render: text}
+    validations: {required: true}
+  - type: checkboxes
+    attributes:
+      label: 隐私 / Privacy
+      options:
+        - {label: 已删掉节点、IP、账号等个人信息 / I removed personal information, required: true}

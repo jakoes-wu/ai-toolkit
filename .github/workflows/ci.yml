@@ -1,0 +1,25 @@
+name: ci
+on:
+  push: {branches: [main]}
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - name: 隐私扫描（全部文件与历史）
+        run: |
+          python3 tests/test_check_public.py
+          python3 scripts/check_public.py
+          python3 scripts/check_public.py --history
+      - name: 语法检查
+        run: |
+          shellcheck -S warning -s bash install.sh lib/*.sh platforms/*.sh tests/e2e/*.sh
+          python3 -m py_compile scripts/*.py
+      - name: README.md 只用绝对链接
+        run: |
+          if grep -noE '\]\([^)]+\)' README.md | grep -vE '\]\((https?://|#)'; then echo 'README.md has relative links'; exit 1; fi

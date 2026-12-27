@@ -1,0 +1,112 @@
+# 公用函数：日志、提问、计数、错误处理。由 install.sh 加载，不能单独运行。
+# 兼容 macOS 自带的 bash 3.2：不用关联数组，不展开空数组。
+
+N_DONE=0; N_SKIP=0; N_PLAN=0; N_DECLINE=0; N_BAD=0
+STEP='启动'
+
+say()  { printf '%s %s\n' "$(date +%H:%M:%S)" "$*"; }
+step() { STEP="$1"; printf '\n'; say "==> $1"; }
+ok()   { say "[完成] $*"; N_DONE=$((N_DONE + 1)); }
+skip() { say "[跳过] $*"; N_SKIP=$((N_SKIP + 1)); }
+warn() { say "[注意] $*"; }
+# 参数：原因、退出码（缺省 1）
+die()  { say "[失败] $1" >&2; trap - ERR; exit "${2:-1}"; }
+
+on_err() {
+  local rc=$?
+  trap - ERR
+  say "[失败] [${STEP}] 没有完成（退出码 ${rc}），原因见上面的输出。处理后重新运行本脚本，已完成的步骤会自动跳过。" >&2
+  exit 1
+}
+trap on_err ERR
+trap 'printf "\n"; say "[中断] 停在[${STEP}]。重新运行本脚本即可接着做。" >&2; exit 130' INT
+
+# 需要执行时返回 0；预览模式只打印，返回 1。
+todo() {
+  if [ "$DRY_RUN" = 1 ]; then
+    say "[预览] 将执行：$*"; N_PLAN=$((N_PLAN + 1)); return 1
+  fi
+  say "[执行] $*"
+}
+
+# 默认“是”的提问。--yes、预览或没有键盘输入时直接按“是”。
+ask_yes() {
+  local answer
+  if [ "$ASSUME_YES" = 1 ] || [ "$DRY_RUN" = 1 ] || [ ! -t 0 ]; then
+    say "[询问] $1 → 按默认：是"; return 0
+  fi
+  while :; do
+    printf '%s [询问] %s [Y/n] ' "$(date +%H:%M:%S)" "$1"
+    read -r answer || answer=''
+    case "$answer" in
+      ''|[Yy]|[Yy][Ee][Ss]|是) return 0 ;;
+      [Nn]|[Nn][Oo]|否) return 1 ;;
+      *) echo '请输入 y 或 n，直接回车表示 y。' ;;
+    esac
+  done
+}
+
+valid_names() {
+  local n
+  for n in $(printf '%s' "$1" | tr ',' ' '); do
+    [[ "$n" =~ ^[A-Za-z0-9][A-Za-z0-9._@+-]*$ ]] || { echo "账号名不合法：${n}（只能用字母、数字和 . _ @ + -）" >&2; return 1; }
+  done
+}
+
+# 只认包装脚本里特有的那一行；光搜“agent-net-guard”会把 pipx 装的同名命令也当成包装。
+is_wrapper() { [ -f "$1" ] && head -c 8000 "$1" 2>/dev/null | LC_ALL=C grep -aF 'guard="$self_dir/agent-net-guard"' >/dev/null; }
+
+# 找真正的程序。必须越过守护的包装脚本，否则“只装了包装、没装程序”会被误判成已安装。
+real_cmd() {
+  local d IFS=:
+  for d in $PATH; do
+    if [ -x "$d/$1" ] && [ ! -d "$d/$1" ] && ! is_wrapper "$d/$1"; then
+      printf '%s\n' "$d/$1"; return 0
+    fi
+  done
+  return 1
+}
+
+# 模拟用户新开一个终端，看命令名会找到哪个文件。脚本自己的 PATH 说明不了新终端的情况。
+new_shell_cmd() {
+  { env -i HOME="$HOME" USER="${USER:-}" LOGNAME="${USER:-}" SHELL=/bin/zsh TERM=dumb \
+      PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+      /bin/zsh -lic "print -r -- \"@@\$(whence -p $1)\"" </dev/null 2>/dev/null || true; } | sed -n 's/^.*@@//p' | tail -1
+}
+
+# 默认“否”的提问，用于有风险的选择。--yes、预览或没有键盘输入时一律按“否”。
+ask_no() {
+  local answer
+  if [ "$ASSUME_YES" = 1 ] || [ "$DRY_RUN" = 1 ] || [ ! -t 0 ]; then
+    say "[询问] $1 → 按默认：否"; return 1
+  fi
+  while :; do
+    printf '%s [询问] %s [y/N] ' "$(date +%H:%M:%S)" "$1"
+    read -r answer || answer=''
+    case "$answer" in
+      [Yy]|[Yy][Ee][Ss]|是) return 0 ;;
+      ''|[Nn]|[Nn][Oo]|否) return 1 ;;
+      *) echo '请输入 y 或 n，直接回车表示 n。' ;;
+    esac
+  done
+}
+
+pass() { say "[通过] $*"; }
+fail() { say "[不通过] $*"; N_BAD=$((N_BAD + 1)); }
+decline() { say "[不装] $*"; N_DECLINE=$((N_DECLINE + 1)); }
+
+# 本次要不要处理某一项。没有 --only 时全部处理（各项自己再询问）。
+wanted() { [ -z "$ONLY" ] && return 0; case ",$ONLY," in *",$1,"*) return 0 ;; esac; return 1; }
+
+# 还没装的项要不要装：--only 点了名就不再问。参数：提问内容
+want_install() { [ -n "$ONLY" ] || ask_yes "$1"; }
+
+# 版本 a 是否不低于 b
+version_ge() { [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]; }
+
+# 模拟新终端取 PATH，判断目录是否已生效
+new_shell_path() {
+  { env -i HOME="$HOME" USER="${USER:-}" LOGNAME="${USER:-}" SHELL=/bin/zsh TERM=dumb \
+      PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+      /bin/zsh -lic 'print -r -- "@@$PATH"' </dev/null 2>/dev/null || true; } | sed -n 's/^.*@@//p' | tail -1
+}

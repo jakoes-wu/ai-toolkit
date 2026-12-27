@@ -1,0 +1,300 @@
+# 三个工具（agent-net-guard、multi-claude、multi-codex）的安装、账号与登录。由 install.sh 加载，不能单独运行。
+# 与系统有关的部分（基础工具、Codex 的安装、Clash 是否可用）由 platforms/ 下的平台文件提供。
+
+guard_enabled() {
+  is_wrapper "$(new_shell_cmd claude)" && is_wrapper "$(new_shell_cmd codex)"
+}
+
+# claude、codex 现在上网会不会经过 Clash。预览时假定前面计划装的 Clash 已经可用。
+ai_net_ready() {
+  if clash_ready; then return 0; fi
+  [ "$DRY_RUN" = 1 ] && [ "$CLASH_PLANNED" = 1 ]
+}
+
+# 判断守护以前是否打开过。只装别的工具时也要先查，否则重写 PATH 会把守护那行丢掉。
+detect_guard() {
+  if guard_enabled; then
+    GUARD_ON=1
+  elif [ -x "$GUARD_DIR/claude" ] && [ -f "$ZSHRC" ] &&
+       awk -v b="$MARK_BEGIN" -v e="$MARK_END" '$0==b{s=1} $0==e{s=0} s' "$ZSHRC" | grep -F 'agent-net-guard/bin' >/dev/null; then
+    GUARD_ON=1
+  fi
+}
+
+# 把 PATH 设置放到 ~/.zshrc 最末尾（先删掉本脚本以前写的那段）。守护目录必须排最前，写在后面的 export 才排得到前面。
+write_path_block() {
+  local tmp
+  tmp=$(mktemp)
+  if [ -e "$ZSHRC" ]; then
+    cp -p "$ZSHRC" "$ZSHRC.bak.$(date +%Y%m%d_%H%M%S)"
+    awk -v b="$MARK_BEGIN" -v e="$MARK_END" '$0==b{s=1;next} $0==e{s=0;next} !s' "$ZSHRC" > "$tmp"
+  fi
+  {
+    echo "$MARK_BEGIN"
+    echo "export PATH=\"\$HOME/.local/bin:${PKG_BIN}:\$PATH\""
+    if [ "$GUARD_ON" = 1 ]; then echo 'export PATH="$HOME/.local/share/agent-net-guard/bin:$PATH"'; fi
+    echo "$MARK_END"
+  } >> "$tmp"
+  # 用 cat 写回而不是 mv：~/.zshrc 是软链时保留软链。
+  cat "$tmp" > "$ZSHRC"
+  rm -f "$tmp"
+}
+
+# 基础工具（包管理器、pipx）：真要装工具时才装，一次运行只做一遍
+BASE_READY=0
+tools_base() {
+  if [ "$BASE_READY" = 1 ]; then return 0; fi
+  BASE_READY=1
+  platform_base
+}
+
+# 参数：命令名、安装包名
+install_pipx_tool() {
+  if real_cmd "$1" >/dev/null; then
+    skip "$1 已安装"
+  elif todo "pipx install $2"; then
+    # 固定用官方源：国内镜像可能滞后，装到旧版。
+    PIP_INDEX_URL=https://pypi.org/simple PIPX_BIN_DIR="$LOCAL_BIN" pipx install "$2"
+    real_cmd "$1" >/dev/null || die "$2 装完后找不到命令 $1"
+    ok "$1 已安装"
+  fi
+}
+
+set_lang() {
+  if [ -s "$HOME/.config/$1/lang" ]; then
+    skip "$1 提示语言已设置（$(head -1 "$HOME/.config/$1/lang")）"
+    return 0
+  fi
+  # 只问一次，两个工具用同一种
+  if [ -z "$TOOL_LANG" ]; then
+    if ask_yes 'agent-net-guard、multi-claude 的提示用中文吗？（选否用英文）'; then TOOL_LANG=zh; else TOOL_LANG=en; fi
+  fi
+  if todo "$1 提示语言设为 ${TOOL_LANG}"; then
+    "$2" lang "$TOOL_LANG"
+    ok "$1 提示语言已设为 ${TOOL_LANG}"
+  fi
+}
+
+setup_guard() {
+  step '安装 agent-net-guard'
+  if ! real_cmd agent-net-guard-setup >/dev/null && ! want_install '是否安装 agent-net-guard？'; then
+    decline '已选择不安装 agent-net-guard'; return 0
+  fi
+  tools_base
+  install_pipx_tool agent-net-guard-setup agent-net-guard
+  set_lang agent-net-guard agent-net-guard-setup
+
+  step '打开 agent-net-guard'
+  local dir="$GUARD_DIR"
+  if guard_enabled; then
+    GUARD_ON=1
+    dir=$(dirname "$(new_shell_cmd claude)")
+    skip "agent-net-guard 已打开（${dir}）"
+  elif ! ai_net_ready; then
+    # 守护打开后，Clash 不正常时 claude、codex 会起不来，所以先不打开；以前打开过的不去关它。
+    warn "暂不打开 agent-net-guard：${CLASH_REASON}。Clash 正常后重新运行本脚本即可打开"
+    return 0
+  elif ask_yes '是否打开 agent-net-guard？打开后 claude、codex 只有在 Clash 正常时才能启动'; then
+    GUARD_ON=1
+  else
+    GUARD_ON=0
+    decline '已选择不打开：claude、codex 不受守护。以后重新运行本脚本可以再打开。'
+    return 0
+  fi
+  if real_cmd agent-net-guard-setup >/dev/null && \
+     PATH="$dir:$PATH" agent-net-guard-setup install-shim --dir "$dir" --check >/dev/null 2>&1; then
+    skip '守护文件已是最新'
+  elif todo '安装守护文件'; then
+    agent-net-guard-setup install-shim --dir "$dir"
+    ok '守护文件已安装（上面说的 PATH 由下一步自动设置，不用手工改）'
+  fi
+  PATH="$dir:$PATH"
+}
+
+path_in_new_shell() {
+  local p; p=":$(new_shell_path):"
+  case "$p" in *":$LOCAL_BIN:"*) ;; *) return 1 ;; esac
+  case "$p" in *":$PKG_BIN:"*) ;; *) return 1 ;; esac
+}
+
+PATH_READY=0
+setup_path() {
+  if [ "$PATH_READY" = 1 ]; then return 0; fi
+  PATH_READY=1
+  step '设置终端的 PATH'
+  local good=1
+  # 直接看目录在不在 PATH 里：拿某个工具的命令去试，只装别的工具时会误判。
+  path_in_new_shell || good=0
+  if [ "$GUARD_ON" = 1 ] && ! guard_enabled; then good=0; fi
+  if [ "$good" = 1 ]; then
+    skip '新开终端的 PATH 已正确'
+  elif todo "在 ${ZSHRC} 末尾写入 PATH 设置（先备份）"; then
+    write_path_block
+    path_in_new_shell || die "写入后新终端的 PATH 仍不对，请检查 ${ZSHRC}"
+    if [ "$GUARD_ON" = 1 ]; then
+      guard_enabled || die "守护没有排在最前，请检查 ${ZSHRC} 和 ~/.zlogin 里其它 PATH 设置"
+    fi
+    ok 'PATH 已写入，并模拟新终端验证通过'
+  fi
+}
+
+# 输出：每行“账号名 是否已登录(1/0)”。参数：multi-claude 或 multi-codex
+accounts() {
+  real_cmd "$1" >/dev/null || return 0
+  if [ "$1" = multi-claude ]; then multi-claude list --offline --json 2>/dev/null; else multi-codex list --json 2>/dev/null; fi |
+    /usr/bin/python3 -I -c '
+import json, sys
+for a in json.load(sys.stdin)["accounts"]:
+    v = a["login"]
+    out = v["type"] == "logged-out" if isinstance(v, dict) else v == "none"
+    print(a["name"], 0 if out else 1)'
+}
+
+# 参数：工具名、显示名、命令行给的账号名单
+setup_accounts() {
+  local tool="$1" label="$2" names="$3" have n
+  step "建 ${label} 账号"
+  have=$(accounts "$tool")
+  if [ -z "$names" ]; then
+    if [ -n "$have" ]; then
+      skip "已有账号：$(printf '%s\n' "$have" | awk '{printf "%s ", $1}')"
+      return 0
+    fi
+    if [ "$ASSUME_YES" = 0 ] && [ "$DRY_RUN" = 0 ] && [ -t 0 ]; then
+      while :; do
+        printf '%s [询问] 要建哪些 %s 账号？多个用逗号隔开，如 work,personal；直接回车跳过：' "$(date +%H:%M:%S)" "$label"
+        read -r names || names=''
+        if valid_names "$names"; then break; fi
+      done
+    fi
+    if [ -z "$names" ]; then
+      skip "没有指定账号。以后运行 ${tool} add 名称"
+      return 0
+    fi
+  fi
+  for n in $(printf '%s' "$names" | tr ',' ' '); do
+    # 账号名不分大小写，按小写比较。
+    if printf '%s\n' "$have" | awk '{print tolower($1)}' | grep -Fx -- "$(printf '%s' "$n" | tr '[:upper:]' '[:lower:]')" >/dev/null; then
+      skip "${label} 账号 ${n} 已存在"
+    elif todo "${tool} add ${n}"; then
+      "$tool" add "$n"
+      ok "${label} 账号 ${n} 已建好"
+    fi
+  done
+}
+
+# 没有经过 Clash 时，登录默认“否”，免得误用本机网络登录
+ask_login() {
+  if ai_net_ready; then ask_yes "$1"; else warn "${CLASH_REASON}，登录不会经过 Clash"; ask_no "$1"; fi
+}
+
+# 装 claude / codex 前的确认。没有可用 Clash 时要用户明确同意，--yes 和 --only 都不算同意。
+want_ai_tool() {
+  if ai_net_ready; then want_install "是否安装 $1？"; return; fi
+  warn "${CLASH_REASON}，现在装好后 $2 不会经过 Clash 上网"
+  ask_no "仍要安装 $1？"
+}
+
+setup_login() {
+  local tool="$1" label="$2" list n
+  step "登录 ${label} 账号"
+  list=$(accounts "$tool")
+  if [ -z "$list" ]; then skip '没有账号需要登录'; return 0; fi
+  for n in $(printf '%s\n' "$list" | awk '$2==1{print $1}'); do skip "${label} 账号 ${n} 已登录"; done
+  for n in $(printf '%s\n' "$list" | awk '$2==0{print $1}'); do
+    if [ "$DRY_RUN" = 0 ] && [ "$ASSUME_YES" = 0 ] && [ -t 0 ] &&
+       ask_login "现在登录 ${label} 账号 ${n}？会打开浏览器，请先确认浏览器里是对应的账号"; then
+      # 登录失败不影响其它步骤，留到最后提示。
+      if "$tool" login "$n"; then ok "${label} 账号 ${n} 登录完成"; continue; fi
+      warn "${label} 账号 ${n} 登录没有完成"
+    else
+      say "[稍后] ${label} 账号 ${n} 未登录"
+    fi
+    PENDING="${PENDING}  ${tool} login ${n}
+"
+  done
+}
+
+setup_claude() {
+  step '安装 multi-claude'
+  if ! real_cmd multi-claude >/dev/null && ! want_ai_tool 'multi-claude（同时安装 Claude Code）' claude; then
+    decline '没有安装 multi-claude'; return 0
+  fi
+  tools_base
+  setup_path
+  install_pipx_tool multi-claude multi-claude-cli
+  set_lang multi-claude multi-claude
+
+  step '安装 Claude Code'
+  if real_cmd claude >/dev/null; then
+    skip "Claude Code 已安装（$(real_cmd claude)）"
+  elif todo '运行 Claude Code 官方安装脚本'; then
+    local f; f=$(mktemp)
+    curl -fsSL https://claude.ai/install.sh -o "$f"
+    # 官方脚本下载时没有任何输出，这里每 10 秒报一次进度，免得看着像卡死。主脚本不在了它也跟着退出。
+    local hb rc=0
+    ( while sleep 10 && kill -0 $$ 2>/dev/null; do
+        say "[进度] Claude Code 安装中，已下载 $(du -sh "$HOME/.claude/downloads" 2>/dev/null | cut -f1 || true)"
+      done ) &
+    hb=$!
+    /bin/bash "$f" || rc=$?
+    kill "$hb" 2>/dev/null || true
+    wait "$hb" 2>/dev/null || true
+    rm -f "$f"
+    [ "$rc" = 0 ] || die "Claude Code 安装脚本出错（退出码 ${rc}），原因见上面的输出。处理后重新运行本脚本即可"
+    real_cmd claude >/dev/null || die 'Claude Code 没有装上'
+    ok 'Claude Code 已安装'
+  fi
+
+  step '开启 multi-claude 的 Tab 补全'
+  if [ -f "$ZSHRC" ] && grep -Fq '# >>> multi-claude completion >>>' "$ZSHRC"; then
+    skip 'Tab 补全已开启'
+  elif todo 'multi-claude completion --install zsh'; then
+    multi-claude completion --install zsh
+    ok 'Tab 补全已开启'
+  fi
+  setup_accounts multi-claude Claude "$CLAUDE_NAMES"
+  setup_login multi-claude Claude
+}
+
+setup_codex() {
+  step '安装 multi-codex'
+  if ! real_cmd multi-codex >/dev/null && ! want_ai_tool 'multi-codex（同时安装 Codex）' codex; then
+    decline '没有安装 multi-codex'; return 0
+  fi
+  tools_base
+  setup_path
+  install_pipx_tool multi-codex multi-codex
+
+  step '安装 Codex'
+  if real_cmd codex >/dev/null; then
+    skip "Codex 已安装（$(real_cmd codex)）"
+  elif todo '安装 Codex'; then
+    platform_install_codex
+    real_cmd codex >/dev/null || die 'Codex 没有装上'
+    ok 'Codex 已安装'
+  fi
+  setup_accounts multi-codex Codex "$CODEX_NAMES"
+  setup_login multi-codex Codex
+}
+
+finish() {
+  if [ "$DRY_RUN" = 1 ]; then
+    printf '\n'; say "预览结束，没有改动电脑：将执行 ${N_PLAN} 步，跳过 ${N_SKIP} 步。"
+    return 0
+  fi
+  step '最后检查'
+  if [ "$GUARD_ON" = 1 ]; then
+    if agent-net-guard check; then pass '网络合规，守护可用'; else fail '守护检查不通过，原因见上面'; fi
+  fi
+  # doctor 只用来报告：没登录等警告不算安装失败。
+  if wanted multi-claude && real_cmd multi-claude >/dev/null; then multi-claude doctor || warn 'multi-claude 有问题要处理，见上面'; fi
+  if wanted multi-codex && real_cmd multi-codex >/dev/null; then multi-codex doctor || warn 'multi-codex 有问题要处理，见上面'; fi
+  printf '\n'
+  say "运行结束：执行 ${N_DONE} 步，跳过 ${N_SKIP} 步，没有装 ${N_DECLINE} 项。"
+  if [ -n "$PENDING" ]; then
+    printf '还没登录的账号，新开终端后运行（或重新运行本脚本）：\n%s' "$PENDING"
+  fi
+  if [ "$PATH_READY" = 1 ]; then echo '请新开一个终端窗口再使用，当前窗口的设置还是旧的。'; fi
+  if [ "$N_BAD" -gt 0 ]; then say "有 ${N_BAD} 项检查没有通过，按上面 [不通过] 的提示处理后重新运行。"; exit 1; fi
+}
