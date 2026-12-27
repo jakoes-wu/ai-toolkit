@@ -62,6 +62,7 @@ python3 scripts/export_clash_config.py    # 写到 ~/ai-toolkit-private/clash-co
 | `--clash-url 地址` | 从这个 https 地址下载 Clash Verge，仍要核对签名 |
 | `--clash-config 目录` | 导出的 Clash 设置在哪 |
 | `--force-import` | 先备份，再覆盖现有的 Clash 设置 |
+| `--update-package` | 只把官方最新版 Clash Verge 安装包下载到 `packages/`，供离线安装；不动已安装的 Clash |
 | `--claude 名单`、`--codex 名单` | 要建的账号 |
 | `--lang zh\|en` | agent-net-guard 和 multi-claude 的提示语言；不给时会问，默认中文 |
 | `--platform 名称` | 留给其它系统，目前只有 `macos-arm64` |

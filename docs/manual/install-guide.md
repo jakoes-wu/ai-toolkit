@@ -55,7 +55,7 @@
 
 - 找到配置，新电脑上又没有配置：直接导入。
 - 都没有：提示后跳过。以后把目录放进来重新运行，或在 Clash 界面里手工导入订阅。
-- 新电脑上已经有配置：保留不动。要覆盖就加 `--force-import`，原配置会先备份。
+- 新电脑上已经有配置：会问要不要覆盖，直接回车是保留。加 `--force-import` 就不问、直接覆盖。覆盖前都会先备份。
 
 旧电脑上的节点或密钥变了，先在旧电脑上重新导出，传过去后再强制导入：
 
@@ -73,6 +73,7 @@ bash install.sh --only clash --force-import     # 新电脑
 | `bash install.sh --check` | 只检查，不改动电脑 |
 | `bash install.sh --dry-run` | 只显示哪些会跳过、哪些会执行 |
 | `bash install.sh --claude work,personal` | 直接指定要建的 Claude 账号，Codex 用 `--codex` |
+| `bash install.sh --update-package` | 只把 `packages/` 里的 Clash 离线包更新到官方最新版 |
 | `bash install.sh --yes` | 不提问，用默认答案；不登录，最后列出登录命令 |
 | `bash install.sh -h` | 全部选项 |
 
@@ -88,6 +89,7 @@ bash install.sh --only clash --force-import     # 新电脑
 
 ## 哪些测过、哪些没测过
 
+- 测过（2026-12-27）：更新离线包，包括真实下载 2.6.0，以及下载中断、文件损坏、签名不对时保住原有离线包。
 - 测过（在现有电脑的临时目录里）：离线包、指定地址、GitHub 三种来源的安装，升级与不降级，配置导入、保留和强制覆盖，四个工具分开补装，重复运行。
 - 端到端测过（2026-12-26，GitHub 的 macOS 26 机器，先清掉 Homebrew 和开发工具）：从空白状态一次装好四个工具，约 4 分钟；后台服务运行，首次启动后全机流量经过节点；重跑执行 0 步；关掉 TUN 后 claude、codex 被拦住，恢复后 claude 又能启动。那里的节点是测试机上的本地代理，系统密码框也事先免掉了。
 - 没有测过：在密码框里输入开机密码、浏览器登录、在新电脑上用真实节点上网，这几步要在新电脑上确认。
@@ -548,6 +550,17 @@ agent-net-guard-setup install-shim --check
 ```
 
 第二条不能省，否则守护用的还是旧版。期望结果：第三条每行都是“已是最新”。
+
+Clash 分两步，先更新离线包，再升级已安装的（升级时会短暂断网）：
+
+```sh
+bash install.sh --update-package
+bash install.sh --only clash
+```
+
+第一条只下载，核对校验值和官方签名后放进 `packages/`，旧的离线包移到废纸篓，已是最新就跳过。偶尔取不到官方校验值时，只核对签名。没有离线包时可以省掉第一条，第二条会直接从 GitHub 下载最新版。
+
+下载时如果被强制结束或断电，`packages/` 里可能留下名字以 `.update.` 开头的隐藏目录，可以直接删除。
 
 ## 卸载与恢复
 

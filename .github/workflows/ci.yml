@@ -18,8 +18,15 @@ jobs:
           python3 scripts/check_public.py --history
       - name: 语法检查
         run: |
-          shellcheck -S warning -s bash install.sh lib/*.sh platforms/*.sh tests/e2e/*.sh
+          shellcheck -S warning -s bash install.sh lib/*.sh platforms/*.sh tests/*.sh tests/e2e/*.sh
           python3 -m py_compile scripts/*.py
       - name: README.md 只用绝对链接
         run: |
           if grep -noE '\]\([^)]+\)' README.md | grep -vE '\]\((https?://|#)'; then echo 'README.md has relative links'; exit 1; fi
+  macos:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: 离线包更新与安装来源（系统自带的 bash 3.2）
+        run: /bin/bash tests/test_update_package.sh
