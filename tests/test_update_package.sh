@@ -59,7 +59,7 @@ api() {
     "$1" "$1" "$2" "$1" "$1" > "$S/api"
 }
 run() { OUT=$(env HOME="$H" AI_TOOLKIT_PACKAGES="$P" CLASH_APP_PATH="$T/c/none.app" /bin/bash "$ROOT/install.sh" "$@" </dev/null 2>&1); RC=$?; }
-files() { if [ -d "$P" ]; then (cd "$P" && find . -mindepth 1 | sed 's#^\./##' | sort | tr '\n' ' '); else printf 无目录; fi; }
+files() { if [ -d "$P" ]; then (cd "$P" && find . -mindepth 1 | sed 's#^\./##' | LC_ALL=C sort | tr '\n' ' '); else printf 无目录; fi; }
 downloads() { grep -c -- ' -o ' "$S/curl.log" 2>/dev/null || true; }
 NEW=Clash.Verge_2.7.0_aarch64.dmg; OLD=Clash.Verge_2.6.0_aarch64.dmg
 
