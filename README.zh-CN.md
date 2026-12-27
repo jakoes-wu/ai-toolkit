@@ -37,6 +37,8 @@ bash install.sh              # 每个工具都先问要不要装，需要时会�
 
 后三个还会在缺少时安装 Homebrew、Xcode 命令行工具和 pipx，并在 `~/.zshrc` 里加一段带标记的设置（先备份）。
 
+完整安装还会为 `bash install.sh` 开启 Tab 补全；multi-codex 会开启它自带的补全。两者都会在 `~/.zshrc` 里加一段带标记的设置（先备份）。
+
 ## 准备工作
 
 Apple 芯片的 Mac，管理员账户。不要加 `sudo`；安装 Homebrew 和 Clash 后台服务时会要求输入开机密码。
@@ -63,6 +65,7 @@ python3 scripts/export_clash_config.py    # 写到 ~/ai-toolkit-private/clash-co
 | `--clash-config 目录` | 导出的 Clash 设置在哪 |
 | `--force-import` | 先备份，再覆盖现有的 Clash 设置 |
 | `--update-package` | 只把官方最新版 Clash Verge 安装包下载到 `packages/`，供离线安装；不动已安装的 Clash |
+| `--setup-completion` | 只开启本脚本在 zsh 里的 Tab 补全。新开终端后，输入 `bash install.sh --` 再按 Tab |
 | `--claude 名单`、`--codex 名单` | 要建的账号 |
 | `--lang zh\|en` | agent-net-guard 和 multi-claude 的提示语言；不给时会问，默认中文 |
 | `--platform 名称` | 留给其它系统，目前只有 `macos-arm64` |

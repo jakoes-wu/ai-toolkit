@@ -40,6 +40,54 @@ write_path_block() {
   rm -f "$tmp"
 }
 
+# 在 ~/.zshrc 末尾加一段。只追加、不重写，中途失败不会丢掉用户原来的内容，软链也会保留。参数：要加的整段文字
+add_zshrc_block() {
+  local bak
+  if [ -e "$ZSHRC" ]; then
+    # 同一秒内已经备份过就不覆盖，那一份才是改动前的原样
+    bak="$ZSHRC.bak.$(date +%Y%m%d_%H%M%S)"
+    if [ ! -e "$bak" ]; then cp -p "$ZSHRC" "$bak"; fi
+    # 原文件末尾没有换行时先补上，否则会接在用户最后一行后面
+    if [ -n "$(tail -c 1 "$ZSHRC")" ]; then echo >> "$ZSHRC"; fi
+  fi
+  printf '%s\n' "$1" >> "$ZSHRC"
+}
+
+# 新开的终端里某个命令的补全有没有登记。~/.zshrc 里靠后的 compinit 会把前面登记的清掉，所以不能只看有没有写入
+completion_ready() {
+  local got
+  got=$({ env -i HOME="$HOME" USER="${USER:-}" LOGNAME="${USER:-}" SHELL=/bin/zsh TERM=dumb \
+      PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+      /bin/zsh -lic "print -r -- \"@@\${_comps[$1]}\"" </dev/null 2>/dev/null || true; } | sed -n 's/^.*@@//p' | tail -1)
+  if [ -z "$got" ]; then
+    warn "$1 的补全没有生效。多半是 ${ZSHRC} 里更靠后的地方又运行了一次 compinit，请把补全那段移到文件最后"
+  fi
+}
+
+# 开启 install.sh 自己的补全
+setup_completion() {
+  step '开启 install.sh 的 Tab 补全'
+  local src="$ROOT/completions/install.zsh" mark='# >>> ai-toolkit completion >>>' has=0
+  if [ -f "$ZSHRC" ] && grep -Fq "$mark" "$ZSHRC"; then has=1; fi
+  if [ "$has" = 1 ] && cmp -s "$src" "$COMPLETION_FILE"; then
+    skip 'Tab 补全已开启'
+  elif todo "复制补全脚本到 ${COMPLETION_FILE}，并在 ${ZSHRC} 里启用（先备份）"; then
+    mkdir -p "$(dirname "$COMPLETION_FILE")"
+    # 先复制再改名：这时新开的终端不会读到半个文件
+    cp "$src" "$COMPLETION_FILE.new"
+    mv -f "$COMPLETION_FILE.new" "$COMPLETION_FILE"
+    # compinit 必须带 -i：不带时遇到权限不安全的目录，每个新终端都会停下来提问
+    if [ "$has" = 0 ]; then add_zshrc_block "$mark"'
+if [[ -r ~/.local/share/ai-toolkit/completion.zsh ]]; then
+  (( $+functions[compdef] )) || { autoload -Uz compinit && compinit -i; }
+  source ~/.local/share/ai-toolkit/completion.zsh
+fi
+# <<< ai-toolkit completion <<<'; fi
+    ok 'Tab 补全已开启，新开终端后输入 bash install.sh -- 再按 Tab'
+  fi
+  if [ "$DRY_RUN" = 0 ]; then completion_ready install.sh; fi
+}
+
 # 基础工具（包管理器、pipx）：真要装工具时才装，一次运行只做一遍
 BASE_READY=0
 tools_base() {
@@ -257,6 +305,26 @@ setup_claude() {
   setup_login multi-claude Claude
 }
 
+# 开启 multi-codex 自带的补全。已有相关设置就不动，包括用户自己加的和注释掉的
+setup_codex_completion() {
+  step '开启 multi-codex 的 Tab 补全'
+  if [ -f "$ZSHRC" ] && grep -Fq 'multi-codex completion' "$ZSHRC"; then
+    skip "${ZSHRC} 里已有相关设置"
+  elif todo "在 ${ZSHRC} 里启用（先备份）"; then
+    # PATH 那段以后可能被移到这段后面，所以找不到命令时直接用安装位置
+    add_zshrc_block '# >>> multi-codex completion >>>
+_mx_bin=${commands[multi-codex]:-$HOME/.local/bin/multi-codex}
+if [[ -x $_mx_bin ]]; then
+  (( $+functions[compdef] )) || { autoload -Uz compinit && compinit -i; }
+  eval "$("$_mx_bin" completion zsh)"
+fi
+unset _mx_bin
+# <<< multi-codex completion <<<'
+    ok 'Tab 补全已开启'
+    completion_ready multi-codex
+  fi
+}
+
 setup_codex() {
   step '安装 multi-codex'
   if ! real_cmd multi-codex >/dev/null && ! want_ai_tool 'multi-codex（同时安装 Codex）' codex; then
@@ -274,6 +342,7 @@ setup_codex() {
     real_cmd codex >/dev/null || die 'Codex 没有装上'
     ok 'Codex 已安装'
   fi
+  setup_codex_completion
   setup_accounts multi-codex Codex "$CODEX_NAMES"
   setup_login multi-codex Codex
 }

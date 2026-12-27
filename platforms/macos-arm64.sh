@@ -9,8 +9,8 @@ platform_check() {
   [ "$(uname -s)" = Darwin ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = 1 ] ||
     die '这台电脑不是 Apple 芯片的 Mac，平台 macos-arm64 不适用' 3
   if [ "$(id -u)" = 0 ]; then die '不要用 sudo 或 root 运行，请用平时登录的用户' 3; fi
-  # 只检查、只下载离线包都不需要管理员权限
-  if [ "$CHECK_ONLY" = 0 ] && [ "$UPDATE_PACKAGE" = 0 ] && [[ " $(id -Gn) " != *' admin '* ]]; then
+  # 只检查、只下载离线包、只开补全都不需要管理员权限
+  if [ "$CHECK_ONLY$UPDATE_PACKAGE$SETUP_COMPLETION" = 000 ] && [[ " $(id -Gn) " != *' admin '* ]]; then
     die '当前用户不是管理员，装不了应用和后台服务' 3
   fi
 }
