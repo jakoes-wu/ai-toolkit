@@ -20,6 +20,7 @@ case "$out" in *'执行 0 步'*) r=是 ;; *) r=否 ;; esac; want '重跑时没�
 /bin/bash "$1" --check; want '检查通过' "$?" 0
 want '新终端 claude 经过守护' "$(newterm 'whence -p claude' | tail -1)" "$HOME/.local/share/agent-net-guard/bin/claude"
 want '新终端 codex 经过守护' "$(newterm 'whence -p codex' | tail -1)" "$HOME/.local/share/agent-net-guard/bin/codex"
+want '新终端里两个补全已登记' "$(newterm 'print -r -- "@@${_comps[install.sh]} ${_comps[multi-codex]}"' | sed -n 's/^@@//p')" '_ai_toolkit_install _multi_codex'
 newterm 'claude-work --version'; want 'claude-work 能启动' "$?" 0
 newterm 'codex-work --version'; want 'codex-work 能启动' "$?" 0
 else

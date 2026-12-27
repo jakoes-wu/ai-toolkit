@@ -38,6 +38,9 @@ Open a new terminal window when it finishes.
 The last three also install Homebrew, the Xcode command line tools and pipx if they are missing, and add a marked
 block to `~/.zshrc` (backed up first).
 
+A full install also turns on Tab completion for `bash install.sh`, and multi-codex gets its own completion turned on.
+Each adds a marked block to `~/.zshrc` (backed up first).
+
 ## Prerequisites
 
 A Mac with Apple silicon and an administrator account. Do not use `sudo`; you are asked for your password when
@@ -67,6 +70,7 @@ repository. The export tool refuses to write inside a git repository.
 | `--clash-config DIR` | Where the exported Clash settings are |
 | `--force-import` | Replace the current Clash settings, after backing them up |
 | `--update-package` | Only download the latest official Clash Verge package into `packages/` for offline installs; the installed Clash is left alone |
+| `--setup-completion` | Only turn on Tab completion for this script in zsh. Open a new terminal, type `bash install.sh --` and press Tab |
 | `--claude LIST`, `--codex LIST` | Accounts to create |
 | `--lang zh\|en` | Message language of agent-net-guard and multi-claude; asked if omitted, Chinese by default |
 | `--platform NAME` | Reserved for other systems; only `macos-arm64` exists |

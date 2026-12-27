@@ -19,9 +19,10 @@ GUARD_DIR="$HOME/.local/share/agent-net-guard/bin"
 ZSHRC="$HOME/.zshrc"
 MARK_BEGIN='# >>> ai-toolkit PATH >>>'
 MARK_END='# <<< ai-toolkit PATH <<<'
+COMPLETION_FILE="$HOME/.local/share/ai-toolkit/completion.zsh"   # 补全脚本放固定位置，工程目录可能被移走或删掉
 
 PLATFORM=macos-arm64
-ONLY=''; CLASH_URL=''; FORCE_IMPORT=0; UPDATE_PACKAGE=0
+ONLY=''; CLASH_URL=''; FORCE_IMPORT=0; UPDATE_PACKAGE=0; SETUP_COMPLETION=0
 CHECK_ONLY=0; DRY_RUN=0; ASSUME_YES=0
 CLAUDE_NAMES=''; CODEX_NAMES=''; TOOL_LANG=''
 GUARD_ON=0; PENDING=''
@@ -39,6 +40,7 @@ ai-toolkit：安装 Clash、agent-net-guard、multi-claude、multi-codex
   --clash-config 目录  导出的 Clash 配置放在哪；不给时按下面的顺序找
   --force-import       用导出的配置覆盖现有 Clash 配置（先备份）
   --update-package     只把 packages/ 里的 Clash 离线包更新到官方最新版，不动已安装的 Clash
+  --setup-completion   只开启本脚本的 Tab 补全（zsh），完整安装时会自动开启
   --claude 名单        要建的 Claude 账号，逗号分隔；不给时安装中会询问，可回车跳过
   --codex 名单         要建的 Codex 账号，同上
   --lang zh|en         agent-net-guard、multi-claude 的提示语言；不给时询问，默认中文
@@ -56,6 +58,7 @@ ai-toolkit：安装 Clash、agent-net-guard、multi-claude、multi-codex
   bash install.sh --only clash --clash-url https://example.com/Clash.Verge_2.6.0_aarch64.dmg
   bash install.sh --only clash --force-import            换了新导出的配置后重新导入
   bash install.sh --update-package                       更新离线包，已是最新就跳过
+  bash install.sh --setup-completion                     开启后新开终端，输入 bash install.sh -- 再按 Tab
   bash install.sh --check
   bash install.sh --dry-run
   bash install.sh --yes --claude work
@@ -72,7 +75,7 @@ USAGE
 # shellcheck source=lib/common.sh
 . "$ROOT/lib/common.sh"
 
-# 与 --update-package 冲突的选项，记下来等参数读完再报错，与先后顺序无关
+# 与 --update-package、--setup-completion 冲突的选项，记下来等参数读完再报错，与先后顺序无关
 CONFLICT=''
 
 bad_arg() { echo "$1，用法见 -h" >&2; exit 2; }
@@ -85,6 +88,7 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY_RUN=1 ;;
     --force-import) FORCE_IMPORT=1 ;;
     --update-package) UPDATE_PACKAGE=1 ;;
+    --setup-completion) SETUP_COMPLETION=1 ;;
     -y|--yes) ASSUME_YES=1 ;;
     --only|--clash-url|--clash-config|--claude|--codex|--lang|--platform)
       if [ $# -lt 2 ] || [ -z "$2" ]; then bad_arg "$1 后面要写内容"; fi
@@ -112,8 +116,10 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-# 只更新离线包，不做安装；一起写时报错，免得用户以为两件事都做了
+# 这两个选项只做一件事，不做安装；一起写时报错，免得用户以为都做了
+if [ "$UPDATE_PACKAGE" = 1 ] && [ "$SETUP_COMPLETION" = 1 ]; then bad_arg '--update-package 不能和 --setup-completion 一起用'; fi
 if [ "$UPDATE_PACKAGE" = 1 ] && [ -n "$CONFLICT" ]; then bad_arg "--update-package 不能和 $CONFLICT 一起用"; fi
+if [ "$SETUP_COMPLETION" = 1 ] && [ -n "$CONFLICT" ]; then bad_arg "--setup-completion 不能和 $CONFLICT 一起用"; fi
 
 # shellcheck source=platforms/macos-arm64.sh
 . "$ROOT/platforms/$PLATFORM.sh"
@@ -169,6 +175,7 @@ platform_check
 pass '系统符合要求'
 if [ "$CHECK_ONLY" = 1 ]; then do_check; exit 0; fi
 if [ "$UPDATE_PACKAGE" = 1 ]; then clash_update_package; exit 0; fi
+if [ "$SETUP_COMPLETION" = 1 ]; then setup_completion; exit 0; fi
 
 find_conf_dir
 if wanted clash; then
@@ -186,4 +193,6 @@ if wanted agent-net-guard; then
 fi
 if wanted multi-claude; then setup_claude; fi
 if wanted multi-codex; then setup_codex; fi
+# 用 --only 补装某一项时不顺带改终端设置
+if [ -z "$ONLY" ]; then setup_completion; fi
 finish

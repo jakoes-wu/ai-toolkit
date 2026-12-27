@@ -1,0 +1,30 @@
+# 在真实的交互式 zsh 里逐行输入并按 Tab。用法：expect complete.exp <临时 HOME> <工作目录> <输入文件> <输出目录>
+# 输出：第 N 行补全后的命令行写到 N.buf，屏幕内容写到 N.scr。临时 HOME 的 .zshrc 要按 test_completion.sh 里的方式定义 Ctrl-X z。
+set timeout 15
+match_max 500000
+log_user 0
+lassign $argv home cwd input out
+set stty_init "rows 200 columns 200"
+cd $cwd
+spawn env -i HOME=$home TERM=xterm LANG=en_US.UTF-8 PATH=/usr/bin:/bin:/usr/sbin:/sbin SHELL=/bin/zsh /bin/zsh -il
+# 分支必须分行写：写在一行时 expect 会把整个括号当成一个匹配串，一直等到超时
+expect {
+  "READY>" {}
+  timeout { puts "没有等到提示符"; exit 99 }
+  eof { puts "终端没有启动"; exit 98 }
+}
+set f [open $input]; set lines [split [string trimright [read $f] "\n"] "\n"]; close $f
+set i 0
+foreach line $lines {
+  incr i
+  send -- "$line\t\030z"
+  expect {
+    "<<DONE $i>>" {}
+    timeout { puts "第 $i 行超时：$line"; exit 99 }
+    eof { puts "第 $i 行时终端退出：$line"; exit 98 }
+  }
+  set f [open "$out/$i.scr" w]; puts $f $expect_out(buffer); close $f
+  send "\025"
+}
+send "\025exit\r"
+expect eof

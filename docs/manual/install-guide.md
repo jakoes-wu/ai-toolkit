@@ -74,12 +74,19 @@ bash install.sh --only clash --force-import     # 新电脑
 | `bash install.sh --dry-run` | 只显示哪些会跳过、哪些会执行 |
 | `bash install.sh --claude work,personal` | 直接指定要建的 Claude 账号，Codex 用 `--codex` |
 | `bash install.sh --update-package` | 只把 `packages/` 里的 Clash 离线包更新到官方最新版 |
+| `bash install.sh --setup-completion` | 只开启本脚本的 Tab 补全 |
 | `bash install.sh --yes` | 不提问，用默认答案；不登录，最后列出登录命令 |
 | `bash install.sh -h` | 全部选项 |
 
 `--lang zh` 或 `--lang en` 指定 agent-net-guard 和 multi-claude 的提示语言；不给时会问，默认中文。安装过程本身目前只有中文。
 
 `--platform` 留给以后支持其它系统，目前只有 `macos-arm64`。
+
+**按 Tab 补全**（zsh，macOS 默认的终端）：完整安装时自动开启，用 `--only` 补装时不会，可以单独运行 `bash install.sh --setup-completion`。新开终端后：
+
+- 输入 `bash install.sh --` 再按 Tab，列出全部选项和说明；
+- `--only`、`--claude`、`--codex` 后面可以补名字，逗号后接着补；
+- 脚本路径不要整段加引号，否则不会补全；路径里有空格时用 `\ ` 转义。
 
 **没有可用的 Clash 时**：agent-net-guard 只装不打开；multi-claude、multi-codex 会先提醒，默认不装。
 
@@ -89,6 +96,7 @@ bash install.sh --only clash --force-import     # 新电脑
 
 ## 哪些测过、哪些没测过
 
+- 测过（2026-12-27）：在真实的交互式终端里按 Tab 补全，以及开启过程对 `~/.zshrc` 的改动。
 - 测过（2026-12-27）：更新离线包，包括真实下载 2.6.0，以及下载中断、文件损坏、签名不对时保住原有离线包。
 - 测过（在现有电脑的临时目录里）：离线包、指定地址、GitHub 三种来源的安装，升级与不降级，配置导入、保留和强制覆盖，四个工具分开补装，重复运行。
 - 端到端测过（2026-12-26，GitHub 的 macOS 26 机器，先清掉 Homebrew 和开发工具）：从空白状态一次装好四个工具，约 4 分钟；后台服务运行，首次启动后全机流量经过节点；重跑执行 0 步；关掉 TUN 后 claude、codex 被拦住，恢复后 claude 又能启动。那里的节点是测试机上的本地代理，系统密码框也事先免掉了。
@@ -576,6 +584,7 @@ bash install.sh --only clash
 
 3. **multi-claude、multi-codex**：运行 `pipx uninstall multi-claude-cli multi-codex`。账号目录和登录会保留。
 4. **终端设置**：删掉 `~/.zshrc` 里 `# >>> ai-toolkit PATH >>>` 到 `# <<< ai-toolkit PATH <<<` 之间的内容。每次改动前的备份在 `~/.zshrc.bak.日期`。
+   Tab 补全是另外两段，标记分别是 `ai-toolkit completion` 和 `multi-codex completion`，删掉即可；再删掉 `~/.local/share/ai-toolkit/`。以后再做完整安装会重新加上。
 5. **Clash 配置**：强制导入前的备份在 `~/Library/Application Support/` 下，名字以 `io.github.clash-verge-rev.clash-verge-rev.bak.` 开头。
 
 Homebrew、Claude Code、Codex 可能还有别的用途，不在此列。
