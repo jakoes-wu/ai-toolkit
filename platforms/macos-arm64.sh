@@ -1,6 +1,6 @@
 # 平台：macOS，Apple 芯片（M1 及以后）。由 install.sh 按 --platform 加载，不能单独运行。
 # 支持新系统时照着新增一个同类文件，实现这些函数：
-#   platform_check、platform_base、platform_check_python、platform_install_codex、platform_cleanup、has_profile、
+#   platform_check、platform_base、platform_check_python（把可用的 Python 放进 SYS_PY）、platform_install_codex、platform_cleanup、has_profile、
 #   clash_installed、clash_install、clash_ready、clash_verify、clash_update_package；并设置 PKG_BIN、CLASH_REASON、CLASH_PLANNED。
 
 # shellcheck disable=SC1111  # 提示里的中文引号是有意的
@@ -107,7 +107,7 @@ EOT
   fi
   if [ -n "$url" ]; then say "Codex 最新版是 ${ver}"; download "$url" '' "$sha"
   else warn '查不到 Codex 的安装包地址，改由官方脚本自己下载，它不显示进度'; fi
-  CODEX_TMP=$(mktemp -d)
+  CODEX_TMP=$(mktemp -d "${TMPDIR:-/tmp}/ai-toolkit.XXXXXX")
   curl -fsSL -m 60 --retry 3 https://chatgpt.com/codex/install.sh -o "$CODEX_TMP/install.sh" ||
     die '下载 Codex 官方安装脚本失败。请确认能打开 chatgpt.com，或换个节点后重新运行'
   # 替官方脚本下载的 curl：要的正好是已下好的那个就给它，其它照常下载。官方脚本会自己再核一遍校验值
@@ -130,7 +130,8 @@ SHIM
     /bin/sh "$CODEX_TMP/install.sh" || rc=$?
   clear_codex_tmp
   if [ "$rc" != 0 ]; then die "Codex 官方安装脚本出错（退出码 ${rc}），原因见上面的输出。处理后重新运行即可"; fi
-  if [ -n "$url" ]; then drop_download; fi
+  # 确实装上了才删，否则重跑要重新下载
+  if [ -n "$url" ] && real_cmd codex >/dev/null; then drop_download; fi
 }
 clear_codex_tmp() { if [ -n "$CODEX_TMP" ]; then rm -rf "$CODEX_TMP"; CODEX_TMP=''; fi; }
 

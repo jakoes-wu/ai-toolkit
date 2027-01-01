@@ -48,6 +48,18 @@ part() {
     '"$1" </dev/null 2>&1); RC=$?
 }
 
+# 运行真实的 install.sh 用的环境
+logenv() { fresh; mkdir -p "$T/c/pkg"; stub id 'echo "$PPID" >> "$S/ppid"; if [ "$1" = -Gn ]; then cat "$S/groups" 2>/dev/null || echo staff; elif [ "$1" = -u ] && [ -e "$S/uid" ]; then cat "$S/uid"; else /usr/bin/id "$@"; fi'; }
+# 账号换成管理员，四个工具都用什么也不做的替身装好
+admin() {
+  local i
+  echo 'staff admin' > "$S/groups"; stub curl 'exit 7'
+  for i in agent-net-guard-setup claude codex; do stub "$i" 'exit 0'; done
+  stub agent-net-guard 'echo 替身; exit 1'
+  for i in multi-claude multi-codex; do stub "$i" 'if [ "$1" = list ]; then echo "{\"accounts\":[]}"; fi'; done
+}
+run() { OUT=$(clean /bin/bash "$ROOT/install.sh" "$@" </dev/null 2>&1); RC=$?; }
+
 # 会断线、能接着下的假 curl：$S/src 是服务器上的文件，$S/plan 每行是一次请求的表现
 #   ok 全部给完；cut N 再给 N 字节后断线；dead 一个字节不给；code N 返回错误码；norange 不支持接着下；slow 分多次慢慢给
 fake_curl() {
@@ -165,18 +177,23 @@ PY
 case "$*" in
   *'import ensurepip'*) [ ! -e "$S/nopy" ] ;;
   *version_info*) [ ! -e "$S/oldpy" ] ;;
-  *venv*) echo "建 $*"; d="${!#}"; rm -rf "$d"; mkdir -p "$d/bin"; cp "$S/envpy" "$d/bin/python3"; chmod +x "$d/bin/python3"
+  *venv*) echo "建 $*"; d="${!#}"; case "$*" in *--clear*) rm -rf "$d" ;; esac; mkdir -p "$d/bin"; cp "$S/envpy" "$d/bin/python3"; chmod +x "$d/bin/python3"
     touch "$d/bin/pip3" "$d/bin/activate"; chmod +x "$d/bin/pip3"; rm -f "$S/pybad" ;;
 esac
 PY
   chmod +x "$S/CLT/usr/bin/python3"
 }
+# 中断留下的半个环境里有多余的文件，--clear 才会清掉
+left() { [ -e "$H/.local/share/ai-toolkit/envs/tool-x/junk" ] && echo 还在 || echo 清了; }
 bins() { find "$H/.local/bin" -mindepth 1 | sed 's#.*/##' | sort | tr '\n' ' '; }
 T1='install_py_tool tool-x tool-x'
 py_env; part "$T1"; want '装好，只链接工具自己的命令' "$RC $(bins)" '0 tool-x tool-x-extra '; hasnt '没有误报失败' '[失败]'; has '用官方源、不读用户的 pip 设置' '--isolated --disable-pip-version-check install --index-url https://pypi.org/simple tool-x'
 want '命令能运行' "$("$H/.local/bin/tool-x")" run
 part "$T1"; want '再次运行时跳过' "$RC $(count '^建')" '0 0'; has '跳过提示' 'tool-x 已安装'
 touch "$S/pybad"; part 'tool_ready tool-x || echo 坏了'; has '能看出环境坏了' 坏了; part "$T1"; want '环境坏了会重装' "$RC $(count '^建') $(count '\[完成\]')" '0 1 1'
+py_env; mkdir -p "$H/.local/share/ai-toolkit/envs/tool-x"; touch "$H/.local/share/ai-toolkit/envs/tool-x/junk"; part "$T1"; want '中断留下的半个环境会清掉重建' "$RC $(left)" '0 清了'
+# 让第二次建链接时出错：用来判断“已安装”的那条必须还没有，重跑才会补齐
+py_env; PRE="$PRE; n=0; ln() { n=\$((n + 1)); [ \$n -lt 2 ] && /bin/ln \"\$@\"; }"; part "$T1"; want '链接到一半中断时不算装好' "$RC $(bins)" '1 tool-x-extra '
 py_env; stub tool-x 'echo old'; part "$T1"; want '别的方式装的不动' "$RC $(count '^建') $("$H/.local/bin/tool-x")" '0 0 old'
 py_env; stub tool-x-extra 'echo mine'; part "$T1"; want '同名的普通文件不覆盖' "$RC $("$H/.local/bin/tool-x-extra")" '0 mine'; has '有提醒' '是别的文件，没有覆盖'
 py_env; touch "$S/pipfail"; part "$T1"; want '安装失败时停下，没有留下命令' "$RC $(bins)" '1 '; rm "$S/pipfail"; part "$T1"; want '失败后重跑能装好' "$RC $(bins)" '0 tool-x tool-x-extra '
@@ -189,10 +206,11 @@ codex_env() {
   fresh; fake_curl; src; PRE=''
   printf '{"tag_name":"rust-v0.180.0","assets":[{"name":"codex-package-aarch64-apple-darwin.tar.gz","digest":"sha256:%s","browser_download_url":"%s"}]}' "$(sha "$S/src")" "$CX" > "$S/api"
   cat > "$S/installer" <<'SH'
-echo "目录=$CODEX_HOME 不提问=$CODEX_NON_INTERACTIVE 装到=${CODEX_INSTALL_DIR:-缺省} 版本=${CODEX_RELEASE:-缺省}"
+echo "目录=$CODEX_HOME 不提问=$CODEX_NON_INTERACTIVE 装到=${CODEX_INSTALL_DIR:-缺省} 版本=${CODEX_RELEASE:-缺省} 后台=${CODEX_INSTALL_DAEMON_ONLY:-缺省} 来源=${CODEX_INSTALLER_USE_RELEASES_OPENAI_COM:-缺省}"
 [ ! -e "$S/instfail" ] || exit 9
 curl -fsSL --connect-timeout 10 --max-time 300 "$(cat "$S/wanturl")" -o "$HOME/pkg" || exit 1
 echo "拿到 $(shasum -a 256 "$HOME/pkg" | cut -d' ' -f1)"
+[ -e "$S/nocodex" ] || { printf '#!/bin/bash\n' > "$HOME/.local/bin/codex"; chmod +x "$HOME/.local/bin/codex"; }
 SH
   echo "$CX" > "$S/wanturl"
   mv "$H/.local/bin/curl" "$H/.local/bin/curl-real"
@@ -207,11 +225,13 @@ cx() { mkdir -p "$T/c/tmp"; TMPDIR="$T/c/tmp" part platform_install_codex; }
 reqs() { requests 2>/dev/null; }
 codex_env; cx; want '用上已经下好的包' "$RC $(reqs) $(count "拿到 $(sha "$S/src")")" '0 1 1'; has '核对过校验值' '校验值与官方一致'; want '装完没有留下缓存和临时文件' "$(cache) $(tmps)" '0 0'
 has '装到固定目录、不提问' "目录=$H/.local/share/ai-toolkit/codex 不提问=1"
-codex_env; export CODEX_HOME=/x CODEX_INSTALL_DIR=/y CODEX_RELEASE=0.1.0; cx; unset CODEX_HOME CODEX_INSTALL_DIR CODEX_RELEASE; has '不受用户环境变量影响' "目录=$H/.local/share/ai-toolkit/codex 不提问=1 装到=缺省 版本=缺省"
+codex_env; export CODEX_HOME=/x CODEX_INSTALL_DIR=/y CODEX_RELEASE=0.1.0 CODEX_INSTALL_DAEMON_ONLY=1 CODEX_INSTALLER_USE_RELEASES_OPENAI_COM=0; cx; unset CODEX_INSTALL_DAEMON_ONLY CODEX_INSTALLER_USE_RELEASES_OPENAI_COM CODEX_HOME CODEX_INSTALL_DIR CODEX_RELEASE; has '不受用户环境变量影响' "目录=$H/.local/share/ai-toolkit/codex 不提问=1 装到=缺省 版本=缺省 后台=缺省 来源=缺省"
 codex_env; echo "${CX/0.180.0/0.181.0}" > "$S/wanturl"; cx; want '官方刚换新版时由官方脚本下载' "$RC $(reqs)" '0 2'
 codex_env; mv "$S/api" "$S/ghapi"; cx; want '下载站查不到时用 GitHub 的信息' "$RC $(reqs)" '0 1'
 codex_env; rm "$S/api"; cx; want '都查不到时由官方脚本下载' "$RC $(reqs)" '0 1'; has '说明没有进度' '改由官方脚本自己下载'
 codex_env; touch "$S/instfail"; cx; want '官方脚本失败时停下，保留下好的包' "$RC $(cache) $(tmps)" '1 1 0'; has '报退出码' '退出码 9'
+codex_env; touch "$S/nocodex"; cx; want '没真正装上时保留下好的包' "$RC $(cache)" '0 1'
+codex_env; sed -i '' '2s/^/sleep 1; /' "$S/installer"; cx; has '官方脚本运行久了会报用时' '[进度] Codex 还在进行，已 1 分钟'
 codex_env; touch "$S/noinst"; cx; want '取不到官方脚本时停下' "$RC $(tmps)" '1 0'; has '提示换节点' '换个节点'
 
 # 终端的 PATH：装了 Homebrew 才带它的目录
@@ -221,16 +241,6 @@ mkdir "$S/brewbin"; printf '#!/bin/bash\n' > "$S/brewbin/brew"; chmod +x "$S/bre
 ;;
 log)
 # 用真实的 install.sh 走到会停下的地方：--only clash 且不是管理员，退出码 3
-logenv() { fresh; mkdir -p "$T/c/pkg"; stub id 'echo "$PPID" >> "$S/ppid"; if [ "$1" = -Gn ]; then cat "$S/groups" 2>/dev/null || echo staff; elif [ "$1" = -u ] && [ -e "$S/uid" ]; then cat "$S/uid"; else /usr/bin/id "$@"; fi'; }
-# 账号换成管理员，四个工具都用什么也不做的替身装好
-admin() {
-  local i
-  echo 'staff admin' > "$S/groups"; stub curl 'exit 7'
-  for i in agent-net-guard-setup claude codex; do stub "$i" 'exit 0'; done
-  stub agent-net-guard 'echo 替身; exit 1'
-  for i in multi-claude multi-codex; do stub "$i" 'if [ "$1" = list ]; then echo "{\"accounts\":[]}"; fi'; done
-}
-run() { OUT=$(clean /bin/bash "$ROOT/install.sh" "$@" </dev/null 2>&1); RC=$?; }
 logs() { find "$H/Library/Logs/ai-toolkit" -name '*.log' 2>/dev/null | wc -l | tr -d ' '; }
 thelog() { cat "$H"/Library/Logs/ai-toolkit/*.log; }
 logenv; run --only clash; want '失败时退出码不变' "$RC $(logs)" '3 1'; has '打印日志位置' '安装日志：'
@@ -274,7 +284,12 @@ chmod 555 "$T/c/apps"; part platform_check; want '账号是管理员但写不进
 part 'DRY_RUN=1; platform_check'; want '预览不探测' "$RC" 0; part 'CHECK_ONLY=1; platform_check'; want '只检查不探测' "$RC" 0; chmod 755 "$T/c/apps"
 
 stub sw_vers 'echo 12.7.6'; part platform_check; want '系统低于 macOS 13 只提醒' "$RC" 0; has '提醒' 'Claude Code 要求 macOS 13 以上，这台电脑是 12.7.6'
-stub sw_vers 'echo 26.1'; part platform_check; hasnt '26.1 不提醒' '要求 macOS'
+stub sw_vers 'echo 13.0'; part platform_check; hasnt '13 不提醒' '要求 macOS'; stub sw_vers 'echo 26.1'; part platform_check; hasnt '26.1 不提醒' '要求 macOS'
+
+# 工具环境坏了：文件还在，但跑不起来
+broken() { logenv; admin; rm "$H/.local/bin/multi-codex"; d="$H/.local/share/ai-toolkit/envs/multi-codex/bin"; mkdir -p "$d"; for i in python3 multi-codex; do printf '#!/bin/bash\nexit 1\n' > "$d/$i"; chmod +x "$d/$i"; done; ln -s "$d/multi-codex" "$H/.local/bin/multi-codex"; }
+broken; run --check --only multi-codex; want '只检查时报不通过' "$RC" 1; has '说明怎么修' 'multi-codex 装了但不能用'
+broken; stub clash 'exit 0'; run --dry-run --only multi-codex; want '预览不会中途报错' "$RC" 0; hasnt '没有误报' '[失败]'; has '预览会重装' '将执行：安装 multi-codex'
 
 # 结尾清单
 DONE='agent-net-guard() { :; }; multi-claude() { :; }; multi-codex() { :; }; clash_installed() { return 0; }; has_profile() { return 0; }; real_cmd() { echo /x; }; GUARD_ON=1; KILLSWITCH_BIN=/bin/sh'

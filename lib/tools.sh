@@ -219,7 +219,8 @@ setup_path() {
 
 # 输出：每行“账号名 是否已登录(1/0)”。参数：multi-claude 或 multi-codex
 accounts() {
-  real_cmd "$1" >/dev/null || return 0
+  # 预览时不会真的重装，环境坏了的工具跑不起来，按没有账号处理
+  tool_ready "$1" || return 0
   if [ "$1" = multi-claude ]; then multi-claude list --offline --json 2>/dev/null; else multi-codex list --json 2>/dev/null; fi |
     /usr/bin/python3 -I -c '
 import json, sys

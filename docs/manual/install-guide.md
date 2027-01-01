@@ -193,7 +193,7 @@ codex-cli 0.179.0
 mkdir -p ~/.local/bin ~/.local/share/ai-toolkit/envs
 for p in agent-net-guard multi-claude-cli multi-codex; do
   d=~/.local/share/ai-toolkit/envs/$p
-  /usr/bin/python3 -m venv --clear "$d" && "$d/bin/python3" -m pip install --index-url https://pypi.org/simple "$p"
+  /usr/bin/python3 -m venv --clear "$d" && "$d/bin/python3" -m pip --isolated install --index-url https://pypi.org/simple "$p"
 done
 cd ~/.local/share/ai-toolkit/envs
 ln -sf "$PWD"/agent-net-guard/bin/{agent-net-guard,agent-net-guard-setup,clash-killswitch} ~/.local/bin/
@@ -508,7 +508,7 @@ multi-claude import ~/work-settings.tar.gz work
 三个工具：
 
 ```sh
-for d in ~/.local/share/ai-toolkit/envs/*; do "$d/bin/python3" -m pip install -U --index-url https://pypi.org/simple "$(basename "$d")"; done
+for d in ~/.local/share/ai-toolkit/envs/*; do "$d/bin/python3" -m pip --isolated install -U --index-url https://pypi.org/simple "$(basename "$d")"; done
 agent-net-guard-setup install-shim
 agent-net-guard-setup install-shim --check
 ```
@@ -554,7 +554,7 @@ bash install.sh --only clash
    rm ~/.local/bin/{multi-claude,multi-codex}
    ```
 
-   以前用 pipx 装的，这两项里的删除命令换成 `pipx uninstall 名称`，名称是 agent-net-guard、multi-claude-cli、multi-codex。
+   以前用 pipx 装的，第 2、3 项里删 `envs` 和 `~/.local/bin` 的命令换成 `pipx uninstall 名称`，其余照做。名称是 agent-net-guard、multi-claude-cli、multi-codex。
 4. **终端设置**：删掉 `~/.zshrc` 里 `# >>> ai-toolkit PATH >>>` 到 `# <<< ai-toolkit PATH <<<` 之间的内容。每次改动前的备份在 `~/.zshrc.bak.日期`。
    Tab 补全是另外两段，标记分别是 `ai-toolkit completion` 和 `multi-codex completion`，删掉即可；再删掉 `~/.local/share/ai-toolkit/completion.zsh`。同一目录里还有工具和 Codex 的程序，不要整个删。以后再做完整安装会重新加上。
 5. **Clash 配置**：强制导入前的备份在 `~/Library/Application Support/` 下，名字以 `io.github.clash-verge-rev.clash-verge-rev.bak.` 开头。

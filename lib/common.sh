@@ -53,7 +53,7 @@ valid_names() {
   done
 }
 
-# 只认包装脚本里特有的那一行；光搜“agent-net-guard”会把 pipx 装的同名命令也当成包装。
+# 只认包装脚本里特有的那一行；光搜“agent-net-guard”会把 pipx 或本脚本装的同名命令也当成包装。
 is_wrapper() { [ -f "$1" ] && head -c 8000 "$1" 2>/dev/null | LC_ALL=C grep -aF 'guard="$self_dir/agent-net-guard"' >/dev/null; }
 
 # 找真正的程序。必须越过守护的包装脚本，否则“只装了包装、没装程序”会被误判成已安装。
