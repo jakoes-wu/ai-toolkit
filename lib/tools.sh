@@ -21,6 +21,9 @@ detect_guard() {
   fi
 }
 
+# 用户装了 Homebrew 时，它的目录也要在 PATH 里：claude、codex 可能是用它装的
+has_brew() { [ -x "$PKG_BIN/brew" ]; }
+
 # 把 PATH 设置放到 ~/.zshrc 最末尾（先删掉本脚本以前写的那段）。守护目录必须排最前，写在后面的 export 才排得到前面。
 write_path_block() {
   local tmp
@@ -31,7 +34,7 @@ write_path_block() {
   fi
   {
     echo "$MARK_BEGIN"
-    echo "export PATH=\"\$HOME/.local/bin:${PKG_BIN}:\$PATH\""
+    if has_brew; then echo "export PATH=\"\$HOME/.local/bin:${PKG_BIN}:\$PATH\""; else echo 'export PATH="$HOME/.local/bin:$PATH"'; fi
     if [ "$GUARD_ON" = 1 ]; then echo 'export PATH="$HOME/.local/share/agent-net-guard/bin:$PATH"'; fi
     echo "$MARK_END"
   } >> "$tmp"
@@ -88,7 +91,7 @@ fi
   if [ "$DRY_RUN" = 0 ]; then completion_ready install.sh; fi
 }
 
-# 基础工具（包管理器、pipx）：真要装工具时才装，一次运行只做一遍
+# 基础工具（命令行工具）：真要装工具时才装，一次运行只做一遍
 BASE_READY=0
 tools_base() {
   if [ "$BASE_READY" = 1 ]; then return 0; fi
@@ -96,14 +99,42 @@ tools_base() {
   platform_base
 }
 
+TOOL_ENVS="$HOME/.local/share/ai-toolkit/envs"   # 每个工具一个独立的 Python 环境
+
+# 装好了而且能用。命令由本脚本装的，还要看它的 Python 环境：苹果把 Python 换成新的小版本后，命令文件还在，但已经跑不起来
+tool_ready() {
+  local cmd to
+  # 分两步：写成 cmd=$(…) || return 时，找不到也会在子进程里触发出错提示，多打一行“[失败]”
+  real_cmd "$1" >/dev/null || return 1
+  cmd=$(real_cmd "$1")
+  to=$(readlink "$cmd" || true)
+  case "$to" in "$TOOL_ENVS"/*) "$(dirname "$to")/python3" -I -c 'import pip' >/dev/null 2>&1 ;; esac
+}
+
+link_tool() {
+  if [ -e "$LOCAL_BIN/$2" ] && [ ! -L "$LOCAL_BIN/$2" ]; then warn "${LOCAL_BIN}/$2 是别的文件，没有覆盖"; return 0; fi
+  ln -sfn "$1/bin/$2" "$LOCAL_BIN/$2"
+}
+
 # 参数：命令名、安装包名
-install_pipx_tool() {
-  if real_cmd "$1" >/dev/null; then
+install_py_tool() {
+  local env="$TOOL_ENVS/$2" f
+  if tool_ready "$1"; then
     skip "$1 已安装"
-  elif todo "pipx install $2"; then
-    # 固定用官方源：国内镜像可能滞后，装到旧版。
-    PIP_INDEX_URL=https://pypi.org/simple PIPX_BIN_DIR="$LOCAL_BIN" pipx install "$2"
-    real_cmd "$1" >/dev/null || die "$2 装完后找不到命令 $1"
+  elif todo "安装 $2"; then
+    platform_check_python
+    mkdir -p "$TOOL_ENVS" "$LOCAL_BIN"
+    # --clear：上次中断留下的半个环境要清掉重建
+    "$SYS_PY" -I -m venv --clear "$env"
+    # 固定用官方源：国内镜像可能滞后，装到旧版。--isolated 不读用户的 pip 设置，那里的 user、target 会装到别处
+    watch_slow "$1" - 0 60 "$env/bin/python3" -I -m pip --isolated --disable-pip-version-check install --index-url https://pypi.org/simple "$2"
+    for f in "$env"/bin/*; do
+      f=$(basename "$f")
+      case "$f" in python*|pip*|[Aa]ctivate*|"$1") ;; *) link_tool "$env" "$f" ;; esac
+    done
+    # 判断装没装只看这一条，所以最后放：中断后重跑才会补齐其它命令
+    link_tool "$env" "$1"
+    tool_ready "$1" || die "$2 装完后命令 $1 不能用"
     ok "$1 已安装"
   fi
 }
@@ -126,10 +157,10 @@ set_lang() {
 setup_guard() {
   step '安装 agent-net-guard'
   if ! real_cmd agent-net-guard-setup >/dev/null && ! want_install '是否安装 agent-net-guard？'; then
-    decline '已选择不安装 agent-net-guard'; return 0
+    decline '已选择不安装 agent-net-guard' agent-net-guard; return 0
   fi
   tools_base
-  install_pipx_tool agent-net-guard-setup agent-net-guard
+  install_py_tool agent-net-guard-setup agent-net-guard
   set_lang agent-net-guard agent-net-guard-setup
 
   step '打开 agent-net-guard'
@@ -162,7 +193,7 @@ setup_guard() {
 path_in_new_shell() {
   local p; p=":$(new_shell_path):"
   case "$p" in *":$LOCAL_BIN:"*) ;; *) return 1 ;; esac
-  case "$p" in *":$PKG_BIN:"*) ;; *) return 1 ;; esac
+  if has_brew; then case "$p" in *":$PKG_BIN:"*) ;; *) return 1 ;; esac; fi
 }
 
 PATH_READY=0
@@ -188,7 +219,8 @@ setup_path() {
 
 # 输出：每行“账号名 是否已登录(1/0)”。参数：multi-claude 或 multi-codex
 accounts() {
-  real_cmd "$1" >/dev/null || return 0
+  # 预览时不会真的重装，环境坏了的工具跑不起来，按没有账号处理
+  tool_ready "$1" || return 0
   if [ "$1" = multi-claude ]; then multi-claude list --offline --json 2>/dev/null; else multi-codex list --json 2>/dev/null; fi |
     /usr/bin/python3 -I -c '
 import json, sys
@@ -266,11 +298,11 @@ setup_login() {
 setup_claude() {
   step '安装 multi-claude'
   if ! real_cmd multi-claude >/dev/null && ! want_ai_tool 'multi-claude（同时安装 Claude Code）' claude; then
-    decline '没有安装 multi-claude'; return 0
+    decline '没有安装 multi-claude' multi-claude; return 0
   fi
   tools_base
   setup_path
-  install_pipx_tool multi-claude multi-claude-cli
+  install_py_tool multi-claude multi-claude-cli
   set_lang multi-claude multi-claude
 
   step '安装 Claude Code'
@@ -279,15 +311,9 @@ setup_claude() {
   elif todo '运行 Claude Code 官方安装脚本'; then
     local f; f=$(mktemp)
     curl -fsSL https://claude.ai/install.sh -o "$f"
-    # 官方脚本下载时没有任何输出，这里每 10 秒报一次进度，免得看着像卡死。主脚本不在了它也跟着退出。
-    local hb rc=0
-    ( while sleep 10 && kill -0 $$ 2>/dev/null; do
-        say "[进度] Claude Code 安装中，已下载 $(du -sh "$HOME/.claude/downloads" 2>/dev/null | cut -f1 || true)"
-      done ) &
-    hb=$!
-    /bin/bash "$f" || rc=$?
-    kill "$hb" 2>/dev/null || true
-    wait "$hb" 2>/dev/null || true
+    # 官方脚本下载时没有任何输出，所以报已下载多少
+    local rc=0
+    watch_slow 'Claude Code' "$HOME/.claude/downloads" 1 30 /bin/bash "$f" || rc=$?
     rm -f "$f"
     [ "$rc" = 0 ] || die "Claude Code 安装脚本出错（退出码 ${rc}），原因见上面的输出。处理后重新运行本脚本即可"
     real_cmd claude >/dev/null || die 'Claude Code 没有装上'
@@ -328,11 +354,11 @@ unset _mx_bin
 setup_codex() {
   step '安装 multi-codex'
   if ! real_cmd multi-codex >/dev/null && ! want_ai_tool 'multi-codex（同时安装 Codex）' codex; then
-    decline '没有安装 multi-codex'; return 0
+    decline '没有安装 multi-codex' multi-codex; return 0
   fi
   tools_base
   setup_path
-  install_pipx_tool multi-codex multi-codex
+  install_py_tool multi-codex multi-codex
 
   step '安装 Codex'
   if real_cmd codex >/dev/null; then
@@ -345,6 +371,34 @@ setup_codex() {
   setup_codex_completion
   setup_accounts multi-codex Codex "$CODEX_NAMES"
   setup_login multi-codex Codex
+}
+
+KILLSWITCH_BIN=/usr/local/libexec/clash-killswitch/killswitch-root
+KILLSWITCH_DOC=https://github.com/jakoes-wu/agent-net-guard/blob/main/docs/manual/killswitch-operations.md
+
+# 没做完的事，每行一条“命令（说明）”。只列本次处理范围内的
+todo_list() {
+  local i cmd why
+  if wanted clash && clash_installed && ! has_profile; then
+    echo '  在 Clash 窗口里导入订阅，或放好导出的配置后运行 bash install.sh --only clash（Clash 还没有配置）'
+  fi
+  for i in clash agent-net-guard multi-claude multi-codex; do
+    if ! wanted "$i"; then continue; fi
+    case "$DECLINED" in *" $i "*) why='这次选了不装，或按默认没有装' ;; *) why='没有安装' ;; esac
+    case "$i" in
+      clash) if ! clash_installed; then echo "  bash install.sh --only clash（Clash ${why}）"; fi; continue ;;
+      agent-net-guard) cmd=agent-net-guard-setup ;;
+      *) cmd="$i" ;;
+    esac
+    if ! real_cmd "$cmd" >/dev/null; then echo "  bash install.sh --only ${i}（${i} ${why}）"; continue; fi
+    case "$i" in
+      agent-net-guard) if [ "$GUARD_ON" = 0 ]; then echo '  bash install.sh --only agent-net-guard（已安装，没有打开）'; fi ;;
+      multi-claude) if [ -z "$(accounts "$i" || true)" ]; then echo '  multi-claude add 名称（还没有 Claude 账号）'; fi ;;
+      multi-codex) if [ -z "$(accounts "$i" || true)" ]; then echo '  multi-codex add 名称（还没有 Codex 账号）'; fi ;;
+    esac
+  done
+  # 登录命令由 setup_login 记下，已带缩进和换行
+  if [ -n "$PENDING" ]; then printf '%s' "$PENDING" | sed 's/$/（还没登录）/'; fi
 }
 
 finish() {
@@ -361,8 +415,14 @@ finish() {
   if wanted multi-codex && real_cmd multi-codex >/dev/null; then multi-codex doctor || warn 'multi-codex 有问题要处理，见上面'; fi
   printf '\n'
   say "运行结束：执行 ${N_DONE} 步，跳过 ${N_SKIP} 步，没有装 ${N_DECLINE} 项。"
-  if [ -n "$PENDING" ]; then
-    printf '还没登录的账号，新开终端后运行（或重新运行本脚本）：\n%s' "$PENDING"
+  local left; left=$(todo_list)
+  if [ -n "$left" ]; then
+    printf '还没做的事（需要时在新开的终端里运行）：\n%s\n' "$left"
+  else
+    say '没有遗留事项。'
+  fi
+  if [ -z "$ONLY" ] && [ ! -e "$KILLSWITCH_BIN" ]; then
+    printf '可选，没有安装（不影响使用）：\n  整机断网开关，Clash 一退出就整台电脑断外网。说明见 %s\n' "$KILLSWITCH_DOC"
   fi
   if [ "$PATH_READY" = 1 ]; then echo '请新开一个终端窗口再使用，当前窗口的设置还是旧的。'; fi
   if [ "$N_BAD" -gt 0 ]; then say "有 ${N_BAD} 项检查没有通过，按上面 [不通过] 的提示处理后重新运行。"; exit 1; fi

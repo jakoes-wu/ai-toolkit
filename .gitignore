@@ -7,3 +7,5 @@ packages/.update.*
 .DS_Store
 __pycache__/
 out/
+# 打好的完整安装包，只放发布页
+dist/

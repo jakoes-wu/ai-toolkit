@@ -1,50 +1,139 @@
 # 平台：macOS，Apple 芯片（M1 及以后）。由 install.sh 按 --platform 加载，不能单独运行。
 # 支持新系统时照着新增一个同类文件，实现这些函数：
-#   platform_check、platform_base、platform_install_codex、platform_cleanup、
+#   platform_check、platform_base、platform_check_python（把可用的 Python 放进 SYS_PY）、platform_install_codex、platform_cleanup、has_profile、
 #   clash_installed、clash_install、clash_ready、clash_verify、clash_update_package；并设置 PKG_BIN、CLASH_REASON、CLASH_PLANNED。
 
-PKG_BIN=/opt/homebrew/bin   # 包管理器放命令的目录
+# shellcheck disable=SC1111  # 提示里的中文引号是有意的
+# Homebrew 放命令的目录。本脚本不装它，只用来找用户已经用它装好的工具；环境变量只给测试用
+# shellcheck disable=SC2034  # install.sh 和 lib/tools.sh 使用
+PKG_BIN="${AI_TOOLKIT_PKG_BIN:-/opt/homebrew/bin}"
 
 platform_check() {
   [ "$(uname -s)" = Darwin ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = 1 ] ||
     die '这台电脑不是 Apple 芯片的 Mac，平台 macos-arm64 不适用' 3
+  local os; os=$(sw_vers -productVersion)
+  if ! version_ge "$os" 13; then warn "Claude Code 要求 macOS 13 以上，这台电脑是 ${os}，可能装不上；其它的照常安装"; fi
   if [ "$(id -u)" = 0 ]; then die '不要用 sudo 或 root 运行，请用平时登录的用户' 3; fi
   # 只检查、只下载离线包、只开补全都不需要管理员权限
   if [ "$CHECK_ONLY$UPDATE_PACKAGE$SETUP_COMPLETION" = 000 ] && [[ " $(id -Gn) " != *' admin '* ]]; then
     die '当前用户不是管理员，装不了应用和后台服务' 3
   fi
+  # 账号刚设为管理员时，之前打开的终端仍没有管理员权限，查账号查不出来，只能实际写一次
+  if [ "$CHECK_ONLY$UPDATE_PACKAGE$SETUP_COMPLETION$DRY_RUN" = 0000 ]; then
+    local probe; probe="$(dirname "$APP")/.ai-toolkit-probe.$$"
+    if ! mkdir "$probe" 2>/dev/null; then
+      die "当前终端不能往“应用程序”里写。账号如果是刚设为管理员的，请按 Command+Q 完全退出终端，重新打开后再运行" 3
+    fi
+    rmdir "$probe"
+  fi
 }
 
-platform_base() {
-  step '安装 Homebrew 和命令行工具'
-  if [ -x "$PKG_BIN/brew" ]; then
-    skip 'Homebrew 已安装'
-  elif todo '安装 Homebrew（要输入开机密码，并按一次回车确认）'; then
-    local f; f=$(mktemp)
-    curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh -o "$f"
-    /bin/bash "$f"
-    rm -f "$f"
-    [ -x "$PKG_BIN/brew" ] || die 'Homebrew 没有装上'
-    ok 'Homebrew 已安装'
+# 系统询问密码和以管理员身份运行都用系统自带的程序：PATH 里用户目录排在最前，同名命令会被优先使用
+as_root() { /usr/bin/sudo "$@"; }
+
+CLT_DIR=/Library/Developer/CommandLineTools
+CLT_FLAG=/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress
+CLT_FLAG_MADE=0
+
+clt_ready() { xcode-select -p >/dev/null 2>&1 && [ -x "$CLT_DIR/usr/bin/python3" ]; }
+
+# 装命令行工具：先用系统更新（它不显示百分比，所以每分钟报一次用时），不行再弹系统的安装窗口并原地等
+install_clt() {
+  local label i=0
+  say '向苹果查询命令行工具，约 1 分钟'
+  # 有这个文件，系统更新的列表里才会出现命令行工具
+  CLT_FLAG_MADE=1; touch "$CLT_FLAG"
+  label=$({ softwareupdate -l 2>/dev/null || true; } | sed -nE 's/^.*Label: (Command Line Tools.*)$/\1/p' | sort -V | tail -1)
+  if [ -n "$label" ]; then
+    say "安装 ${label}，要下载几百 MB，请按提示输入开机密码"
+    if watch_slow 命令行工具 - 2 0 as_root /usr/sbin/softwareupdate -i "$label" && [ -d "$CLT_DIR" ]; then
+      as_root /usr/bin/xcode-select --switch "$CLT_DIR" || true
+    fi
   fi
-  # 守护用系统的 /usr/bin/python3 运行，没有命令行工具它就起不来。
+  clear_clt_flag
+  if clt_ready; then return 0; fi
+  if [ ! -t 0 ]; then die '命令行工具没有装上。请运行 xcode-select --install，装完后重新运行本脚本'; fi
+  xcode-select --install || true
+  say '请在弹出的窗口里点“安装”。装完会自动继续，不用重新运行；想中止请按 Control+C'
+  while ! clt_ready; do
+    i=$((i + 1))
+    if [ "$i" -gt 720 ]; then die '等了 1 小时命令行工具仍没有装好，请装完后重新运行'; fi
+    if [ $((i % 12)) = 0 ]; then say "[进度] 等命令行工具装完，已 $((i / 12)) 分钟"; fi
+    sleep "$CLT_SLEEP"
+  done
+}
+CLT_SLEEP=5
+clear_clt_flag() { if [ "$CLT_FLAG_MADE" = 1 ]; then rm -f "$CLT_FLAG"; CLT_FLAG_MADE=0; fi; }
+
+platform_base() {
+  step '安装命令行工具'
+  # 守护和三个工具都用苹果自带的 Python 运行，它在命令行工具里
   if xcode-select -p >/dev/null 2>&1; then
     skip '命令行工具已安装'
   elif todo '安装命令行工具'; then
-    xcode-select --install || true
-    die '请在弹出的窗口里点“安装”，装完后重新运行本脚本'
-  fi
-
-  step '安装 pipx'
-  if real_cmd pipx >/dev/null; then
-    skip 'pipx 已安装'
-  elif todo 'brew install pipx'; then
-    "$PKG_BIN/brew" install pipx
-    ok 'pipx 已安装'
+    install_clt
+    ok '命令行工具已安装'
   fi
 }
 
-platform_install_codex() { "$PKG_BIN/brew" install --cask codex; }
+# 选定建工具环境用的 Python，结果放在 SYS_PY。不用 Homebrew 的：它按新系统编译，旧系统上 pip 一启动就崩。
+# 命令行工具里有就用那一份：只用 /usr/bin/python3 的话，选中 Xcode 时环境会绑在 Xcode 上，删掉 Xcode 工具就坏了。
+SYS_PY=''
+platform_check_python() {
+  SYS_PY="$CLT_DIR/usr/bin/python3"
+  if [ ! -x "$SYS_PY" ]; then SYS_PY=/usr/bin/python3; fi
+  "$SYS_PY" -I -c 'import ensurepip, venv' ||
+    die '苹果自带的 Python 不能运行，原因见上面的输出。用的是 Xcode 的，请先打开一次 Xcode 同意许可，再重新运行' 3
+  "$SYS_PY" -I -c 'import sys; sys.exit(sys.version_info < (3, 9))' ||
+    die '命令行工具太旧（自带的 Python 低于 3.9）。请在“系统设置 → 通用 → 软件更新”里更新命令行工具，再重新运行' 3
+}
+
+CODEX_META=https://releases.openai.com/codex/channels/latest
+CODEX_PKG='^codex-package-aarch64-apple-darwin\.tar\.gz$'
+# 程序放在固定目录，不能用官方脚本默认的 ~/.codex：multi-codex 换默认账号时会搬走或改指它，所有账号的 codex 就都启动不了
+CODEX_DIR="$HOME/.local/share/ai-toolkit/codex"
+CODEX_TMP=''
+
+# 用 OpenAI 官方脚本装 Codex。它下载安装包时没有进度、不能接着下、5 分钟没下完就从头来，所以先自己下好，再让它用现成的。
+platform_install_codex() {
+  local ver='' url='' sha='' rc=0
+  read -r ver url sha <<EOT
+$(release_asset_at "$CODEX_META" "$CODEX_PKG")
+EOT
+  if [ -z "$url" ]; then
+    read -r ver url sha <<EOT
+$(release_asset openai/codex latest "$CODEX_PKG")
+EOT
+  fi
+  if [ -n "$url" ]; then say "Codex 最新版是 ${ver}"; download "$url" '' "$sha"
+  else warn '查不到 Codex 的安装包地址，改由官方脚本自己下载，它不显示进度'; fi
+  CODEX_TMP=$(mktemp -d "${TMPDIR:-/tmp}/ai-toolkit.XXXXXX")
+  curl -fsSL -m 60 --retry 3 https://chatgpt.com/codex/install.sh -o "$CODEX_TMP/install.sh" ||
+    die '下载 Codex 官方安装脚本失败。请确认能打开 chatgpt.com，或换个节点后重新运行'
+  # 替官方脚本下载的 curl：要的正好是已下好的那个就给它，其它照常下载。官方脚本会自己再核一遍校验值
+  mkdir "$CODEX_TMP/bin"
+  cat > "$CODEX_TMP/bin/curl" <<'SHIM'
+#!/bin/bash
+out=''; hit=0; prev=''
+for a in "$@"; do
+  if [ "$prev" = -o ]; then out="$a"; fi
+  if [ -n "$AI_TOOLKIT_URL" ] && [ "$a" = "$AI_TOOLKIT_URL" ]; then hit=1; fi
+  prev="$a"
+done
+if [ "$hit" = 1 ] && [ -n "$out" ]; then echo '==> 使用已经下载好的安装包'; exec cp "$AI_TOOLKIT_FILE" "$out"; fi
+exec "$AI_TOOLKIT_CURL" "$@"
+SHIM
+  chmod +x "$CODEX_TMP/bin/curl"
+  watch_slow Codex - 2 0 env -u CODEX_INSTALL_DIR -u CODEX_RELEASE -u CODEX_INSTALL_DAEMON_ONLY -u CODEX_INSTALLER_USE_RELEASES_OPENAI_COM \
+    CODEX_HOME="$CODEX_DIR" CODEX_NON_INTERACTIVE=1 \
+    AI_TOOLKIT_URL="$url" AI_TOOLKIT_FILE="$DL_FILE" AI_TOOLKIT_CURL="$(command -v curl)" PATH="$CODEX_TMP/bin:$PATH" \
+    /bin/sh "$CODEX_TMP/install.sh" || rc=$?
+  clear_codex_tmp
+  if [ "$rc" != 0 ]; then die "Codex 官方安装脚本出错（退出码 ${rc}），原因见上面的输出。处理后重新运行即可"; fi
+  # 确实装上了才删，否则重跑要重新下载
+  if [ -n "$url" ] && real_cmd codex >/dev/null; then drop_download; fi
+}
+clear_codex_tmp() { if [ -n "$CODEX_TMP" ]; then rm -rf "$CODEX_TMP"; CODEX_TMP=''; fi; }
 
 # ---------------- Clash Verge Rev ----------------
 
@@ -60,6 +149,7 @@ SOCK="${AGENT_NET_GUARD_SOCK:-/var/run/clash-verge-service/users/$(id -u)/verge-
 CLASH_TMP=''; CLASH_MNT=''; SIGN_ERR=''; CLASH_REASON=''; CLASH_PLANNED=0
 
 platform_cleanup() {
+  clear_clt_flag; clear_codex_tmp
   if [ -n "$CLASH_MNT" ]; then hdiutil detach "$CLASH_MNT" -quiet >/dev/null 2>&1 || true; CLASH_MNT=''; fi
   if [ -n "$CLASH_TMP" ]; then rm -rf "$CLASH_TMP"; CLASH_TMP=''; fi
 }
@@ -119,26 +209,14 @@ find_offline() {
 
 # GitHub 上的最新版；查不到时 SRC_AT 为空
 find_latest() {
-  local json
   clear_source
   SRC_KIND='GitHub'
-  json=$(curl -fsSL -m 20 --retry 3 --retry-all-errors "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null || true)
-  if [ -n "$json" ]; then
-    # 只输出三个校验过格式的字段，用空格分开
-    read -r SRC_VER SRC_AT SRC_SHA <<EOT
-$(printf '%s' "$json" | /usr/bin/perl -MJSON::PP -0777 -ne '
-      my $r = eval { decode_json($_) } or exit;
-      my ($a) = grep { $_->{name} =~ /_aarch64\.dmg$/ } @{ $r->{assets} || [] } or exit;
-      my ($v) = ($r->{tag_name} || "") =~ /^v?([0-9][0-9A-Za-z.\-]*)$/ or exit;
-      my ($s) = ($a->{digest} || "") =~ /^sha256:([0-9a-f]{64})$/;
-      my $u = $a->{browser_download_url};
-      print "$v $u " . ($s || "") if $u =~ m{^https://github\.com/[\w./\-]+$};' || true)
+  read -r SRC_VER SRC_AT SRC_SHA <<EOT
+$(release_asset "$REPO" latest '_aarch64\.dmg$')
 EOT
-  fi
   if [ -z "$SRC_AT" ]; then
-    # 接口有访问次数限制，取不到时用发布页的跳转地址（没有校验值，靠签名把关）
-    SRC_VER=$(curl -fsSI -m 20 --retry 3 --retry-all-errors "https://github.com/$REPO/releases/latest" 2>/dev/null |
-      tr -d '\r' | sed -nE 's#^[Ll]ocation: .*/tag/v([0-9][0-9A-Za-z.-]*)$#\1#p' || true)
+    # 没有校验值，靠签名把关
+    SRC_VER=$(latest_version "$REPO")
     if [ -n "$SRC_VER" ]; then
       SRC_AT="https://github.com/$REPO/releases/download/v$SRC_VER/Clash.Verge_${SRC_VER}_aarch64.dmg"
     fi
@@ -148,29 +226,37 @@ EOT
 # 把 SRC_* 指向的安装包取到指定文件，有官方校验值就核对。
 # 本函数和 open_dmg 必须直接调用，不能放进 $(...)、if 或 ||：否则失败时停不下来，或临时目录清不掉
 fetch_dmg() {
-  local dmg="$1" got
+  local dmg="$1"
   if [ "$SRC_KIND" = 离线包 ]; then
     # 复制一份再打开：同一个文件如果已在访达里打开，再挂载会拿不到指定的位置
     cp "$SRC_AT" "$dmg" || die '复制离线包失败，请检查磁盘空间'
   else
-    say "下载 ${SRC_AT}（约 80 MB）"
-    curl -fL --proto '=https' --proto-redir '=https' --retry 3 --retry-all-errors --connect-timeout 20 \
-      --speed-limit 1000 --speed-time 60 --progress-bar -o "$dmg" "$SRC_AT" || die '下载失败，请检查地址和网络后重跑'
-    if [ -n "$SRC_SHA" ]; then
-      got=$(shasum -a 256 "$dmg" | cut -d' ' -f1)
-      [ "$got" = "$SRC_SHA" ] || die '安装包校验值与官方公布的不一致，已停止'
-      pass '安装包校验值与官方一致'
-    fi
+    download "$SRC_AT" "$dmg" "$SRC_SHA"
   fi
 }
 
 # 打开安装包并核对官方签名。成功后应用在 $CLASH_MNT 下，由调用方卸载
 open_dmg() {
   mkdir "$CLASH_TMP/mnt"
-  hdiutil attach "$1" -nobrowse -readonly -quiet -mountpoint "$CLASH_TMP/mnt" </dev/null || die '打不开安装包，文件可能不完整'
+  hdiutil attach "$1" -nobrowse -readonly -quiet -mountpoint "$CLASH_TMP/mnt" </dev/null || { drop_download; die '打不开安装包，文件可能不完整'; }
   CLASH_MNT="$CLASH_TMP/mnt"
-  verify_app "$CLASH_MNT/Clash Verge.app" || die "安装包里的应用没有通过官方签名核对，没有安装。系统给的原因：${SIGN_ERR}"
+  verify_app "$CLASH_MNT/Clash Verge.app" || { drop_download; die "安装包里的应用没有通过官方签名核对，没有安装。系统给的原因：${SIGN_ERR}"; }
   pass '应用签名是官方的'
+}
+
+# 浏览器下载的安装包带系统的“来自互联网”标记，装好后首次打开要在弹窗里确认，还可能从随机位置运行，
+# 脚本会一直等到超时。标记是系统的安全提醒，所以只在通过公证核对后问用户，不擅自去掉。
+# 要去掉时把 CLEAR_MARK 设为 1；用户不同意就停下，这时还没有动过已安装的应用。
+CLEAR_MARK=0
+check_download_mark() {
+  CLEAR_MARK=0
+  if ! xattr -p com.apple.quarantine "$1" >/dev/null 2>&1; then return 0; fi
+  spctl --assess --type execute "$CLASH_MNT/Clash Verge.app" 2>/dev/null || die '安装包带“来自互联网”标记，而且没有通过系统的公证核对，没有安装'
+  say '这个安装包是用浏览器等方式从网上下载的，系统给它加了“来自互联网”标记。它已通过官方签名和苹果公证核对。'
+  if ! ask_no '标记会让 Clash 第一次打开时停在系统弹窗上。是否在装好的应用上去掉这个标记？'; then
+    die '没有安装 Clash。不想去掉标记的话，请按 README 里的终端命令重新下载安装包（那样下载的没有这个标记），再运行'
+  fi
+  CLEAR_MARK=1
 }
 
 install_app() {
@@ -197,8 +283,9 @@ install_app() {
   # 文件名可以随便改，以应用自报的版本为准，避免降级
   ver=$(app_version "$CLASH_MNT/Clash Verge.app")
   if [ -n "$cur" ] && version_ge "$cur" "$ver"; then
-    platform_cleanup; skip "已安装 ${cur}，不低于安装包里的 ${ver}"; return 0
+    platform_cleanup; drop_download; skip "已安装 ${cur}，不低于安装包里的 ${ver}"; return 0
   fi
+  check_download_mark "$dmg"
 
   quit_app
   # 先完整拷好再换名，中途断电也不会留下半个应用
@@ -206,6 +293,7 @@ install_app() {
   if ! ditto "$CLASH_MNT/Clash Verge.app" "$new" || ! verify_app "$new"; then
     rm -rf "$new"; die '拷贝到“应用程序”失败'
   fi
+  if [ "$CLEAR_MARK" = 1 ]; then xattr -dr com.apple.quarantine "$new" || { rm -rf "$new"; die '去不掉“来自互联网”标记，没有安装'; }; fi
   if [ -d "$APP" ] && ! mv "$APP" "$old"; then
     rm -rf "$new"; die '换不下旧版本：请在“系统设置 → 隐私与安全性 → App 管理”里允许“终端”，再重跑'
   fi
@@ -214,7 +302,7 @@ install_app() {
     die '放不进“应用程序”，已还原'
   fi
   rm -rf "$old"
-  platform_cleanup
+  platform_cleanup; drop_download
   ok "Clash Verge ${ver} 已安装"
 }
 
@@ -259,7 +347,7 @@ clash_update_package() {
   CLASH_MNT=''
   chmod 644 "$CLASH_TMP/app.dmg"
   mv -f "$CLASH_TMP/app.dmg" "$to" || die "放不进 ${PKG_DIR}，请检查权限"
-  platform_cleanup
+  platform_cleanup; drop_download
   ok "离线包已更新：${to}"
 
   # 安装时总是用版本最高的离线包，旧的移不走也不影响使用，所以只提醒

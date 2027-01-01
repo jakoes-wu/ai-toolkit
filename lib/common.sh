@@ -53,7 +53,7 @@ valid_names() {
   done
 }
 
-# 只认包装脚本里特有的那一行；光搜“agent-net-guard”会把 pipx 装的同名命令也当成包装。
+# 只认包装脚本里特有的那一行；光搜“agent-net-guard”会把 pipx 或本脚本装的同名命令也当成包装。
 is_wrapper() { [ -f "$1" ] && head -c 8000 "$1" 2>/dev/null | LC_ALL=C grep -aF 'guard="$self_dir/agent-net-guard"' >/dev/null; }
 
 # 找真正的程序。必须越过守护的包装脚本，否则“只装了包装、没装程序”会被误判成已安装。
@@ -93,7 +93,9 @@ ask_no() {
 
 pass() { say "[通过] $*"; }
 fail() { say "[不通过] $*"; N_BAD=$((N_BAD + 1)); }
-decline() { say "[不装] $*"; N_DECLINE=$((N_DECLINE + 1)); }
+# 参数：说明、项目名（选了不装时给，结尾清单要用）
+DECLINED=' '
+decline() { say "[不装] $1"; N_DECLINE=$((N_DECLINE + 1)); DECLINED="${DECLINED}${2:-} "; }
 
 # 本次要不要处理某一项。没有 --only 时全部处理（各项自己再询问）。
 wanted() { [ -z "$ONLY" ] && return 0; case ",$ONLY," in *",$1,"*) return 0 ;; esac; return 1; }
@@ -109,4 +111,37 @@ new_shell_path() {
   { env -i HOME="$HOME" USER="${USER:-}" LOGNAME="${USER:-}" SHELL=/bin/zsh TERM=dumb \
       PATH=/usr/bin:/bin:/usr/sbin:/sbin \
       /bin/zsh -lic 'print -r -- "@@$PATH"' </dev/null 2>/dev/null || true; } | sed -n 's/^.*@@//p' | tail -1
+}
+
+LOG_FILE=''   # 安装日志的位置；没有记录时为空
+
+# 开始记录安装日志，边装边写，中途强制结束也有内容。参数：install.sh 收到的全部参数，重新启动时原样传回去。
+# 有键盘和屏幕时用系统自带的 script 重新启动自己：用管道的话，提问、密码输入和进度条都会失效。
+# 没有时才用管道：那种情况下 script 会让“有没有键盘”的判断变成有，提问会一直等。
+start_log() {
+  local dir="$HOME/Library/Logs/ai-toolkit" f
+  # root 随后就会被拒绝；这里先建目录的话会归 root 所有，以后普通用户写不进
+  if [ "$(id -u)" = 0 ]; then return 0; fi
+  if [ -n "${AI_TOOLKIT_LOG:-}" ]; then
+    LOG_FILE="$AI_TOOLKIT_LOG"; unset AI_TOOLKIT_LOG
+    show_log_path; return 0
+  fi
+  f="$dir/install-$(date +%Y%m%d_%H%M%S)-$$.log"
+  # 先试写：下面的 exec 失败会直接退出，那时就来不及改为“不记日志、照常安装”了
+  if ! (umask 077; mkdir -p "$dir" && chmod 700 "$dir" && : > "$f") 2>/dev/null; then
+    warn "写不了安装日志（${dir}），这次不记录，继续安装"; return 0
+  fi
+  # 只留最近 10 份
+  { ls -1t "$dir"/install-*.log 2>/dev/null || true; } | tail -n +11 | while IFS= read -r old; do rm -f "$old"; done
+  if [ -t 0 ] && [ -t 1 ] && [ -x /usr/bin/script ]; then
+    export AI_TOOLKIT_LOG="$f"
+    # -F 每次输出都立即写盘；不加要攒 30 秒，强制结束时会丢
+    exec /usr/bin/script -q -F "$f" /bin/bash "$ROOT/install.sh" "$@"
+  fi
+  exec > >(tee -a "$f") 2>&1
+  LOG_FILE="$f"
+  show_log_path
+}
+show_log_path() {
+  if [ -n "$LOG_FILE" ]; then say "安装日志：${LOG_FILE}（里面可能有节点服务器地址、出口 IP、账号名和登录信息，发给别人前先看一遍）"; fi
 }

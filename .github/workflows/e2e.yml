@@ -7,21 +7,38 @@ env:
   RUN: env -i HOME=/Users/runner USER=runner LOGNAME=runner TERM=xterm LANG=en_US.UTF-8 PATH=/usr/bin:/bin:/usr/sbin:/sbin
 jobs:
   install:
-    runs-on: macos-26
-    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: 放入离线包和测试配置
         run: |
           mkdir -p out ~/ai-toolkit-private; set -o pipefail
+          # 断点续传：限速下载，下到 5 MB 以上就结束脚本，再运行时应当接着下并通过校验
+          echo 'limit-rate = 3M' > ~/.curlrc
+          /bin/bash install.sh --update-package > out/0-killed.log 2>&1 & pid=$!
+          part() { stat -f %z ~/Library/Caches/ai-toolkit/*.part 2>/dev/null || echo 0; }
+          for i in $(seq 60); do [ "$(part)" -lt 5000000 ] || break; sleep 1; done
+          kill "$pid"; wait "$pid" || true; rm ~/.curlrc
+          had=$(part); echo "结束时已下载 $had 字节"; [ "$had" -ge 5000000 ]
+          if pgrep -fl '[c]url .*Clash'; then echo '结束后还有下载进程'; exit 1; fi
           # 用官方最新版测；第二次运行应当跳过
           /bin/bash install.sh --update-package 2>&1 | tee out/0-package.log
+          grep '接着上次的' out/0-package.log
+          # 测试机共用出口，GitHub 接口常因次数超限取不到校验值，这时只核对签名
+          grep '校验值与官方一致' out/0-package.log || { echo '::warning::这次没取到官方校验值'; grep '签名' out/0-package.log; }
           /bin/bash install.sh --update-package 2>&1 | tee -a out/0-package.log | grep '已是最新版'
           ls packages | tee -a out/0-package.log
           cp -R tests/e2e/clash-config ~/ai-toolkit-private/
       - name: 清成接近新电脑的状态
         run: |
           sw_vers
+          # Homebrew 的新版 Python 要用系统里的这个函数，旧系统没有就装不了工具；我们不依赖它，这里只记录
+          /usr/bin/perl -MDynaLoader -e 'my $l = DynaLoader::dl_load_file("/usr/lib/libexpat.1.dylib") or exit 2; print DynaLoader::dl_find_symbol($l, $ARGV[0]) ? "系统有新版 expat 函数\n" : "系统没有新版 expat 函数\n"' XML_SetAllocTrackerActivationThreshold || true
           curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/uninstall.sh -o /tmp/un.sh
           NONINTERACTIVE=1 /bin/bash /tmp/un.sh --force > /tmp/un.log 2>&1 || tail -20 /tmp/un.log
           sudo rm -rf /opt/homebrew /etc/paths.d/homebrew /Library/Developer/CommandLineTools
@@ -43,8 +60,13 @@ jobs:
       - name: 从零安装
         run: |
           nohup bash tests/e2e/watchdog.sh > /tmp/watchdog.log 2>&1 &
-          mkdir -p out; set -o pipefail
-          $RUN /usr/bin/expect tests/e2e/drive.exp "$PWD/install.sh" 2>&1 | tee out/1-install.log
+          bash tests/e2e/shots.sh "$PWD/install.sh" "$PWD/out"
+          # 命令行工具要由脚本装上，Homebrew 和 pipx 不应当出现；日志里应当有完整过程
+          xcode-select -p
+          if [ -e /opt/homebrew ] || [ -e ~/.local/bin/pipx ]; then echo '不该装 Homebrew 或 pipx'; exit 1; fi
+          for c in agent-net-guard multi-claude multi-codex codex; do readlink ~/.local/bin/$c | grep '/.local/share/ai-toolkit/'; done
+          grep '使用已经下载好的安装包' ~/Library/Logs/ai-toolkit/install-*.log
+          grep '运行结束' ~/Library/Logs/ai-toolkit/install-*.log
       - name: 核对
         run: set -o pipefail; $RUN /bin/bash tests/e2e/verify.sh "$PWD/install.sh" basic 2>&1 | tee out/2-basic.log
       # 开关流量接管会弄断测试机与 GitHub 的连接，状态可能报不回去，所以放最后，结果以上传的文件为准
@@ -54,11 +76,12 @@ jobs:
         if: always()
         run: |
           exec > out/4-info.log 2>&1
+          cp ~/Library/Logs/ai-toolkit/install-*.log out/ || true   # 脚本自己记的安装日志
           cat /tmp/watchdog.log || true; tail -30 /tmp/node.log || true
           tail -n 40 "$HOME/Library/Application Support/io.github.clash-verge-rev.clash-verge-rev/logs/"*.log || true
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: out, path: out, retention-days: 3}
+        with: {name: "out-${{ matrix.os }}", path: out, retention-days: 3}
       - name: 停掉 Clash，恢复测试机原来的网络
         if: always()
         run: |
