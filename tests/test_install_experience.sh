@@ -120,7 +120,7 @@ part "download $U ''"; want '上次的下载还在写时不接管' "$RC" 1; has 
 ;;
 watch)
 fresh; part 'watch_slow 名 - 0 60 true; rc=0; watch_slow 名 - 0 60 sh -c "exit 7" || rc=$?; echo "rc=$rc"'; want '退出码原样返回' "$RC $(count 'rc=7')" '0 1'
-part 'watch_slow 工具 - 2 0 sleep 1'; has '看不到下载量时每分钟报用时' '[进度] 工具 还在进行，已 1 分钟'; hasnt '不误报慢' '较慢'
+part 'watch_slow 工具 - 2 0 sh -c "printf 没换行; sleep 1"'; want '提示另起一行' "$(count '没换行$')" 1; has '看不到下载量时每分钟报用时' '[进度] 工具 还在进行，已 1 分钟'; hasnt '不误报慢' '较慢'
 part 'printf "abc\n" | { watch_slow 名 - 0 60 head -1; }'; has '命令能读到键盘输入' abc
 mkdir -p "$H/dl"; echo x > "$H/dl/a"; part 'watch_slow 工具 "$HOME/dl" 1 30 sleep 1'
 has '报已下载量' '工具 安装中，已下载'; has '没有增长时提示' '[较慢] 工具'

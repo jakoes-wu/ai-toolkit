@@ -211,6 +211,8 @@ watch_loop() {
   while sleep "$WATCH_SLEEP" >/dev/null 2>&1 && kill -0 $$ 2>/dev/null; do
     if [ "$report" = 2 ]; then
       secs=$((secs + 10))
+      # 被看着的命令可能停在一行中间，第一次提示前先换行
+      if [ "$secs" = 60 ]; then printf '\n'; fi
       if [ $((secs % 60)) = 0 ]; then say "[进度] ${label} 还在进行，已 $((secs / 60)) 分钟。它自己不显示百分比，装完会自动继续"; fi
       continue
     fi

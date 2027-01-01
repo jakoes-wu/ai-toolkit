@@ -8,10 +8,10 @@ if [ "${GITHUB_ACTIONS:-}" != true ] || [ $# -ne 2 ]; then echo '只能在 GitHu
 here=$(cd "$(dirname "$0")" && pwd); log="$2/1-install.log"; rc=/tmp/install.rc; cmd=/tmp/install.command; n=0
 mkdir -p "$2/shots"; : > "$log"
 
-# 终端打开 .command 文件就会运行它。环境从空白开始，和新电脑一样；先把窗口调大，让截图看得全
+# 终端打开 .command 文件就会运行它。环境从空白开始，和新电脑一样；先把窗口移到左上角并调大，屏幕宽 1024，再宽右边就截不到
 cat > "$cmd" <<EOT
 #!/bin/bash
-printf '\033[8;48;150t'
+printf '\033[3;0;0t\033[8;42;136t'
 env -i HOME="$HOME" USER="$USER" LOGNAME="$USER" TERM=xterm-256color LANG=zh_CN.UTF-8 PATH=/usr/bin:/bin:/usr/sbin:/sbin \\
   /usr/bin/expect '$here/drive.exp' '$1' 2>&1 | tee '$log'
 echo "\${PIPESTATUS[0]}" > $rc
