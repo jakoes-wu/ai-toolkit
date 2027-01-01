@@ -3,7 +3,6 @@ set timeout 420
 set bad 0
 eval spawn /bin/bash $argv
 expect {
-  "RETURN*continue" { send "\r"; exp_continue }
   -re {现在登录[^\n]*\[Y/n\]} { send "n\r"; exp_continue }
   -re {\[Y/n\]} { send "\r"; exp_continue }
   -re {\[y/N\]} { puts "DRIVE_UNEXPECTED_DEFAULT_NO"; set bad 98; send "n\r"; exp_continue }

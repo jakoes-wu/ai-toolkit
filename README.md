@@ -10,17 +10,25 @@
 Set up a new Mac for Claude Code and Codex behind Clash with one command.
 
 ```sh
-git clone https://github.com/jakoes-wu/ai-toolkit.git && cd ai-toolkit
+curl -fLO https://github.com/jakoes-wu/ai-toolkit/releases/latest/download/ai-toolkit-macos-arm64.zip
+unzip -q ai-toolkit-macos-arm64.zip && cd ai-toolkit
 bash install.sh --dry-run    # preview, changes nothing
 bash install.sh              # asks before each tool, and for your password when needed
 ```
 
 Open a new terminal window when it finishes.
 
+The zip includes the Clash Verge package; everything else is downloaded as needed. Use the command above rather than a
+browser: macOS marks browser downloads as coming from the internet, and the installer then stops to ask you about it.
+`git clone` works too; Clash Verge is then downloaded from its own releases.
+
 - **Four tools, all optional.** Clash Verge Rev, [agent-net-guard](https://github.com/jakoes-wu/agent-net-guard),
   [multi-claude](https://github.com/jakoes-wu/multi-claude) and [multi-codex](https://github.com/jakoes-wu/multi-codex).
   Skip any of them now and add it later.
-- **Safe to run again.** Finished steps are skipped.
+- **Safe to run again.** Finished steps are skipped, and interrupted Clash Verge and Homebrew
+  downloads pick up where they stopped.
+- **Shows where it is.** Clash Verge and Homebrew downloads show progress and time left. You also get a hint when
+  the network is slow, and a list of what is left to do.
 - **Brings your Clash settings along.** Export them on the old Mac, import them on the new one.
 - **Checks what it installs.** Clash Verge is installed only if it carries the official developer signature.
 
@@ -43,8 +51,9 @@ Each adds a marked block to `~/.zshrc` (backed up first).
 
 ## Prerequisites
 
-A Mac with Apple silicon and an administrator account. Do not use `sudo`; you are asked for your password when
-Homebrew and the Clash background service are installed.
+A Mac with Apple silicon and an administrator account; macOS 15 or later if Homebrew is not installed yet. Do not use
+`sudo`; you are asked for your password when Homebrew, the command line tools and the Clash background service are
+installed. Homebrew comes from its official package, whose signature is checked first.
 
 ## Bring your Clash settings
 
@@ -98,9 +107,14 @@ tool and where the backups are.
 
 ## Privacy
 
-`--check` and the installer print your node names, exit IP and account names. Remove them before you share a log.
+Each install is logged in `~/Library/Logs/ai-toolkit/`. Only you can read the logs, the last 10 are kept, they are not
+uploaded, and passwords you type are not in them.
+
+`--check` and the installer print your node names, exit IP and account names, and a log may also hold node server
+addresses and sign-in details. Remove them before you share a log.
 
 ## License
 
-[MIT](https://github.com/jakoes-wu/ai-toolkit/blob/main/LICENSE). Not affiliated with Anthropic, OpenAI or the Clash projects. Clash Verge Rev is GPL-3.0 software
-downloaded from its own releases; it is not included here.
+[MIT](https://github.com/jakoes-wu/ai-toolkit/blob/main/LICENSE). Not affiliated with Anthropic, OpenAI or the Clash projects. Clash Verge Rev is GPL-3.0 software.
+It is not part of this repository; the release zip includes its official package unmodified, with the license and source
+links in `packages/`.

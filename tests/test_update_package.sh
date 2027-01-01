@@ -16,6 +16,7 @@ case "${1:-}" in
   *) echo "不认识的参数：$1，用法见 -h" >&2; exit 2 ;;
 esac
 
+export AI_TOOLKIT_DL_SLEEP=0.05 AI_TOOLKIT_DL_BACKOFF=0   # 下载的刷新和重试不用真的等
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 BAD=0; N=0; OUT=''; RC=0
 want() { N=$((N + 1)); if [ "$2" = "$3" ]; then echo "PASS $1"; else echo "FAIL $1: 期望 $3，实际 $2"; printf '%s\n' "$OUT" | sed 's/^/    /'; BAD=1; fi; }
@@ -117,7 +118,7 @@ fi
 install_only() {
   OUT=$(env HOME="$H" CLASH_APP_PATH="$T/c/Clash Verge.app" PATH="$H/.local/bin:$PATH" SRC="$ROOT" PKG="$P" URL="${1:-}" /bin/bash -c '
     set -Eeuo pipefail; DRY_RUN=0; ASSUME_YES=1; CHECK_ONLY=0; UPDATE_PACKAGE=0; CLASH_URL="$URL"; PKG_DIR="$PKG"
-    . "$SRC/lib/common.sh"; . "$SRC/platforms/macos-arm64.sh"; trap platform_cleanup EXIT; install_app' </dev/null 2>&1); RC=$?
+    . "$SRC/lib/common.sh"; [ ! -f "$SRC/lib/download.sh" ] || . "$SRC/lib/download.sh"; . "$SRC/platforms/macos-arm64.sh"; trap platform_cleanup EXIT; install_app' </dev/null 2>&1); RC=$?
 }
 app() { cat "$T/c/Clash Verge.app/Contents/Info" 2>/dev/null || printf 没装; }
 fresh 2.7.0; mkdir "$P"; pkg "$P/$OLD" 2.6.0; install_only

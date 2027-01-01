@@ -1,6 +1,6 @@
 # ai-toolkit 使用手册：Clash、agent-net-guard、multi-claude、multi-codex
 
-> 整理日期：2026-12-27。适用：M1 等 Apple 芯片的 Mac。
+> 整理日期：2027-01-01。适用：M1 等 Apple 芯片的 Mac。
 > 对应版本：Clash Verge Rev 2.6.0、agent-net-guard 0.3.0、multi-claude 0.25.0、multi-codex 0.15.0。
 
 ## 四个工具各做什么
@@ -23,15 +23,25 @@
    ```
 
    配置导出到 `~/ai-toolkit-private/clash-config`，里面有全部节点的连接凭据和订阅地址。用隔空投送把 `clash-config` 目录传到新电脑，留在“下载”里就能识别。**不要发邮件、传网盘或放进代码仓库。**
-2. 把工程放到新电脑：用隔空投送传过去，或在新电脑上下载。然后在“终端”里进入该目录，运行：
+2. 在新电脑的“终端”里下载并运行（压缩包约 80 MB，里面带着 Clash 安装包）：
 
    ```sh
+   curl -fLO https://github.com/jakoes-wu/ai-toolkit/releases/latest/download/ai-toolkit-macos-arm64.zip
+   unzip -q ai-toolkit-macos-arm64.zip && cd ai-toolkit
    bash install.sh
    ```
 
+   请用上面的命令下载，不要用浏览器。浏览器下载的文件会带“来自互联网”标记，装 Clash 时会停下来问要不要去掉。也可以把旧电脑上的工程目录用隔空投送传过来。
+
 3. 依次回答要不要装四个工具，直接回车就是“是”。
-4. 中途会要求输入开机密码（装 Homebrew 时在终端里输，装 Clash 后台服务时在弹出的窗口里输）。第一次装 Homebrew 还会要求按一次回车确认。
+4. 中途会要求输入开机密码（装 Homebrew 和命令行工具时在终端里输，装 Clash 后台服务时在弹出的窗口里输）。
 5. 装完**新开一个终端窗口**，再按手工步骤第 7 步末尾测一次守护能否拦住。
+
+**看进度**：下载 Clash 和 Homebrew 时显示已下多少、速度和剩余时间，中断后重新运行会接着下。Claude Code 只显示已下多少，Codex 等用它们自己的进度条。出现 `[较慢]` 时可以在 Clash 里换个节点。
+
+**结束时**会列出还没做的事和对应的命令，例如还没建账号、还没登录。
+
+**安装日志**在 `~/Library/Logs/ai-toolkit/`，边装边写，中途关掉窗口也有记录，保留最近 10 份。里面可能有节点服务器地址、出口 IP、账号名和登录信息，发给别人前先看一遍。
 
 新旧电脑默认选中同一个节点。要用不同出口，在新电脑的 Clash 界面里另选即可，重新运行脚本不会改回去。
 
@@ -40,7 +50,7 @@
 安装包按下面的顺序找：
 
 1. `--clash-url` 指定的 https 地址；
-2. `packages/` 里的离线包；
+2. `packages/` 里的离线包（发布页的压缩包自带，用 `git clone` 下载的没有）；
 3. GitHub 上的最新版。
 
 不管从哪里来，都要通过官方签名核对才会安装。已装的版本不比它旧就跳过，不会降级。
@@ -586,6 +596,7 @@ bash install.sh --only clash
 4. **终端设置**：删掉 `~/.zshrc` 里 `# >>> ai-toolkit PATH >>>` 到 `# <<< ai-toolkit PATH <<<` 之间的内容。每次改动前的备份在 `~/.zshrc.bak.日期`。
    Tab 补全是另外两段，标记分别是 `ai-toolkit completion` 和 `multi-codex completion`，删掉即可；再删掉 `~/.local/share/ai-toolkit/`。以后再做完整安装会重新加上。
 5. **Clash 配置**：强制导入前的备份在 `~/Library/Application Support/` 下，名字以 `io.github.clash-verge-rev.clash-verge-rev.bak.` 开头。
+6. **日志和下载缓存**：删掉 `~/Library/Logs/ai-toolkit/`（里面可能有登录信息）和 `~/Library/Caches/ai-toolkit/`。
 
 Homebrew、Claude Code、Codex 可能还有别的用途，不在此列。
 
@@ -598,6 +609,10 @@ Homebrew、Claude Code、Codex 可能还有别的用途，不在此列。
 | “Clash TUN 未开启” | 在 Clash 里打开 TUN |
 | “Clash 处于直连模式” | 改成规则或全局模式 |
 | 会话中途卡住不动 | 多半是网络断了被暂停，恢复 Clash 后自动继续 |
+| “当前终端不能往‘应用程序’里写” | 账号是打开终端之后才设为管理员的。按 Command+Q 完全退出终端，重新打开再运行 |
+| “系统……太旧，新版 Python 在上面不能正常运行” | 在“系统设置 → 通用 → 软件更新”里升级系统，再重新运行，会接着装 |
+| “Homebrew 需要 macOS 15 以上” | 同上，先升级系统 |
+| 装 Clash 时问“来自互联网”标记 | 安装包是用浏览器下载的。选“是”接着装；不想去掉就按第 2 步的命令重新下载 |
 | 登录页打不开 | 先跑 `agent-net-guard check`，再检查 Clash 节点 |
 
 ## 注意

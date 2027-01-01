@@ -68,6 +68,9 @@ Clash 配置：--clash-config 指定的目录 > ~/ai-toolkit-private/clash-confi
 都没有就跳过，以后放进来重跑，或在 Clash 界面里手工导入。配置含节点凭据，不要放进工程目录或任何代码仓库。
 没有可用的 Clash 时：agent-net-guard 只装不打开；multi-claude、multi-codex 会先提醒，默认不装。
 
+安装日志：~/Library/Logs/ai-toolkit/，只留最近 10 份；里面可能有节点地址、出口 IP 和账号名，发给别人前先看一遍。
+下载中断：已下载的部分在 ~/Library/Caches/ai-toolkit/，重新运行会接着下。
+
 退出码：0 完成；1 某一步失败或验证不通过；2 参数错误或系统不支持；3 前置条件不满足。
 USAGE
 }
@@ -80,6 +83,8 @@ CONFLICT=''
 
 bad_arg() { echo "$1，用法见 -h" >&2; exit 2; }
 
+# 放在函数里：外面的 "$@" 要原样留着，记录日志时重新启动还要用
+parse_args() {
 while [ $# -gt 0 ]; do
   case "$1" in --check|--force-import|--only|--clash-url|--clash-config|--claude|--codex|--lang) CONFLICT="$1" ;; esac
   case "$1" in
@@ -116,16 +121,22 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+}
+parse_args "$@"
 # 这两个选项只做一件事，不做安装；一起写时报错，免得用户以为都做了
 if [ "$UPDATE_PACKAGE" = 1 ] && [ "$SETUP_COMPLETION" = 1 ]; then bad_arg '--update-package 不能和 --setup-completion 一起用'; fi
 if [ "$UPDATE_PACKAGE" = 1 ] && [ -n "$CONFLICT" ]; then bad_arg "--update-package 不能和 $CONFLICT 一起用"; fi
 if [ "$SETUP_COMPLETION" = 1 ] && [ -n "$CONFLICT" ]; then bad_arg "--setup-completion 不能和 $CONFLICT 一起用"; fi
 
+# shellcheck source=lib/download.sh
+. "$ROOT/lib/download.sh"
 # shellcheck source=platforms/macos-arm64.sh
 . "$ROOT/platforms/$PLATFORM.sh"
 # shellcheck source=lib/tools.sh
 . "$ROOT/lib/tools.sh"
-trap platform_cleanup EXIT
+# 先收拾再打印：关窗口时打印可能失败，不能因此留下后台进程或没卸载的安装包
+cleanup() { trap - ERR; set +e; download_cleanup; platform_cleanup; show_log_path; }
+trap cleanup EXIT
 
 export PATH="$LOCAL_BIN:$PKG_BIN:$PATH"
 # 新版 Homebrew 装带依赖的软件前会再问一次 [y/n]；用户已在本脚本里确认过，不再重复问。
@@ -170,6 +181,9 @@ do_check() {
   say '检查通过。'
 }
 
+# 只有真正安装时才记日志；其它模式承诺不改动电脑，或者只做一件小事
+if [ "$CHECK_ONLY$DRY_RUN$UPDATE_PACKAGE$SETUP_COMPLETION" = 0000 ]; then start_log "$@"; fi
+
 step "检查电脑（${PLATFORM}）"
 platform_check
 pass '系统符合要求'
@@ -183,7 +197,7 @@ if wanted clash; then
     clash_install
     if [ "$DRY_RUN" = 0 ]; then clash_verify; fi
   else
-    decline '已选择不安装 Clash'
+    decline '已选择不安装 Clash' clash
   fi
 fi
 detect_guard

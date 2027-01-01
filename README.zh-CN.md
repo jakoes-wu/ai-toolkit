@@ -10,17 +10,22 @@
 一条命令，在新 Mac 上装好经 Clash 上网的 Claude Code 和 Codex。
 
 ```sh
-git clone https://github.com/jakoes-wu/ai-toolkit.git && cd ai-toolkit
+curl -fLO https://github.com/jakoes-wu/ai-toolkit/releases/latest/download/ai-toolkit-macos-arm64.zip
+unzip -q ai-toolkit-macos-arm64.zip && cd ai-toolkit
 bash install.sh --dry-run    # 只预览，不改动电脑
 bash install.sh              # 每个工具都先问要不要装，需要时会要求输入开机密码
 ```
 
 装完后新开一个终端窗口再使用。
 
+压缩包里带着 Clash Verge 安装包，其它都在线下载。请用上面的命令下载：用浏览器下载的文件会被 macOS 加上“来自互联网”标记，
+安装程序会停下来问你怎么处理。也可以用 `git clone`，这时 Clash Verge 从它自己的发布页下载。
+
 - **四个工具，都可选装。** Clash Verge Rev、[agent-net-guard](https://github.com/jakoes-wu/agent-net-guard)、
   [multi-claude](https://github.com/jakoes-wu/multi-claude)、[multi-codex](https://github.com/jakoes-wu/multi-codex)。
   这次不装的，以后可以补装。
-- **可以反复运行。** 已完成的步骤会跳过。
+- **可以反复运行。** 已完成的步骤会跳过，Clash Verge 和 Homebrew 下到一半中断的会接着下。
+- **看得到进度。** Clash Verge 和 Homebrew 显示下载进度和剩余时间，网络慢了会提示，结束时列出还没做的事。
 - **带走 Clash 设置。** 在旧电脑上导出，到新电脑上导入。
 - **装之前先核对。** Clash Verge 通过官方开发者签名核对才会安装。
 
@@ -41,7 +46,8 @@ bash install.sh              # 每个工具都先问要不要装，需要时会�
 
 ## 准备工作
 
-Apple 芯片的 Mac，管理员账户。不要加 `sudo`；安装 Homebrew 和 Clash 后台服务时会要求输入开机密码。
+Apple 芯片的 Mac，管理员账户；还没装 Homebrew 的，要 macOS 15 以上。不要加 `sudo`；安装 Homebrew、命令行工具和 Clash
+后台服务时会要求输入开机密码。Homebrew 用它的官方安装包安装，装之前核对签名。
 
 ## 带走 Clash 设置
 
@@ -90,8 +96,11 @@ Clash 不能正常工作时，agent-net-guard 只装不打开；multi-claude、m
 
 ## 隐私
 
-安装和 `--check` 会显示节点名称、出口 IP 和账号名，把日志发给别人前请先删掉。
+安装过程会记录在 `~/Library/Logs/ai-toolkit/`，只有你能读，保留最近 10 份，不会上传，也不含输入的密码。
+
+安装和 `--check` 会显示节点名称、出口 IP 和账号名，日志里可能还有节点服务器地址和登录信息，发给别人前请先删掉。
 
 ## 许可证
 
-[MIT](LICENSE)。与 Anthropic、OpenAI 及 Clash 各项目无关。Clash Verge Rev 是 GPL-3.0 软件，从它自己的发布页下载，本仓库不包含。
+[MIT](LICENSE)。与 Anthropic、OpenAI 及 Clash 各项目无关。Clash Verge Rev 是 GPL-3.0 软件。本仓库不包含它；发布页的压缩包
+原样附带它的官方安装包，许可证和源码地址在 `packages/` 里。
