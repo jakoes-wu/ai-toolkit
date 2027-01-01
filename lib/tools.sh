@@ -21,6 +21,9 @@ detect_guard() {
   fi
 }
 
+# 用户装了 Homebrew 时，它的目录也要在 PATH 里：claude、codex 可能是用它装的
+has_brew() { [ -x "$PKG_BIN/brew" ]; }
+
 # 把 PATH 设置放到 ~/.zshrc 最末尾（先删掉本脚本以前写的那段）。守护目录必须排最前，写在后面的 export 才排得到前面。
 write_path_block() {
   local tmp
@@ -31,7 +34,7 @@ write_path_block() {
   fi
   {
     echo "$MARK_BEGIN"
-    echo "export PATH=\"\$HOME/.local/bin:${PKG_BIN}:\$PATH\""
+    if has_brew; then echo "export PATH=\"\$HOME/.local/bin:${PKG_BIN}:\$PATH\""; else echo 'export PATH="$HOME/.local/bin:$PATH"'; fi
     if [ "$GUARD_ON" = 1 ]; then echo 'export PATH="$HOME/.local/share/agent-net-guard/bin:$PATH"'; fi
     echo "$MARK_END"
   } >> "$tmp"
@@ -88,7 +91,7 @@ fi
   if [ "$DRY_RUN" = 0 ]; then completion_ready install.sh; fi
 }
 
-# 基础工具（包管理器、pipx）：真要装工具时才装，一次运行只做一遍
+# 基础工具（命令行工具）：真要装工具时才装，一次运行只做一遍
 BASE_READY=0
 tools_base() {
   if [ "$BASE_READY" = 1 ]; then return 0; fi
@@ -96,15 +99,42 @@ tools_base() {
   platform_base
 }
 
+TOOL_ENVS="$HOME/.local/share/ai-toolkit/envs"   # 每个工具一个独立的 Python 环境
+
+# 装好了而且能用。命令由本脚本装的，还要看它的 Python 环境：苹果把 Python 换成新的小版本后，命令文件还在，但已经跑不起来
+tool_ready() {
+  local cmd to
+  # 分两步：写成 cmd=$(…) || return 时，找不到也会在子进程里触发出错提示，多打一行“[失败]”
+  real_cmd "$1" >/dev/null || return 1
+  cmd=$(real_cmd "$1")
+  to=$(readlink "$cmd" || true)
+  case "$to" in "$TOOL_ENVS"/*) "$(dirname "$to")/python3" -I -c 'import pip' >/dev/null 2>&1 ;; esac
+}
+
+link_tool() {
+  if [ -e "$LOCAL_BIN/$2" ] && [ ! -L "$LOCAL_BIN/$2" ]; then warn "${LOCAL_BIN}/$2 是别的文件，没有覆盖"; return 0; fi
+  ln -sfn "$1/bin/$2" "$LOCAL_BIN/$2"
+}
+
 # 参数：命令名、安装包名
-install_pipx_tool() {
-  if real_cmd "$1" >/dev/null; then
+install_py_tool() {
+  local env="$TOOL_ENVS/$2" f
+  if tool_ready "$1"; then
     skip "$1 已安装"
-  elif todo "pipx install $2"; then
+  elif todo "安装 $2"; then
     platform_check_python
-    # 固定用官方源：国内镜像可能滞后，装到旧版。
-    PIP_INDEX_URL=https://pypi.org/simple PIPX_BIN_DIR="$LOCAL_BIN" watch_slow "$1" - 0 60 pipx install "$2"
-    real_cmd "$1" >/dev/null || die "$2 装完后找不到命令 $1"
+    mkdir -p "$TOOL_ENVS" "$LOCAL_BIN"
+    # --clear：上次中断留下的半个环境要清掉重建
+    "$SYS_PY" -I -m venv --clear "$env"
+    # 固定用官方源：国内镜像可能滞后，装到旧版。--isolated 不读用户的 pip 设置，那里的 user、target 会装到别处
+    watch_slow "$1" - 0 60 "$env/bin/python3" -I -m pip --isolated --disable-pip-version-check install --index-url https://pypi.org/simple "$2"
+    for f in "$env"/bin/*; do
+      f=$(basename "$f")
+      case "$f" in python*|pip*|[Aa]ctivate*|"$1") ;; *) link_tool "$env" "$f" ;; esac
+    done
+    # 判断装没装只看这一条，所以最后放：中断后重跑才会补齐其它命令
+    link_tool "$env" "$1"
+    tool_ready "$1" || die "$2 装完后命令 $1 不能用"
     ok "$1 已安装"
   fi
 }
@@ -130,7 +160,7 @@ setup_guard() {
     decline '已选择不安装 agent-net-guard' agent-net-guard; return 0
   fi
   tools_base
-  install_pipx_tool agent-net-guard-setup agent-net-guard
+  install_py_tool agent-net-guard-setup agent-net-guard
   set_lang agent-net-guard agent-net-guard-setup
 
   step '打开 agent-net-guard'
@@ -163,7 +193,7 @@ setup_guard() {
 path_in_new_shell() {
   local p; p=":$(new_shell_path):"
   case "$p" in *":$LOCAL_BIN:"*) ;; *) return 1 ;; esac
-  case "$p" in *":$PKG_BIN:"*) ;; *) return 1 ;; esac
+  if has_brew; then case "$p" in *":$PKG_BIN:"*) ;; *) return 1 ;; esac; fi
 }
 
 PATH_READY=0
@@ -271,7 +301,7 @@ setup_claude() {
   fi
   tools_base
   setup_path
-  install_pipx_tool multi-claude multi-claude-cli
+  install_py_tool multi-claude multi-claude-cli
   set_lang multi-claude multi-claude
 
   step '安装 Claude Code'
@@ -327,7 +357,7 @@ setup_codex() {
   fi
   tools_base
   setup_path
-  install_pipx_tool multi-codex multi-codex
+  install_py_tool multi-codex multi-codex
 
   step '安装 Codex'
   if real_cmd codex >/dev/null; then

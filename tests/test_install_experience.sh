@@ -1,19 +1,19 @@
 #!/bin/bash
-# 测试下载、慢速提示、安装日志、Homebrew 与命令行工具、权限探测、结尾清单、发布打包。
+# 测试下载、慢速提示、安装日志、命令行工具、三个工具与 Codex 的安装、权限探测、结尾清单、发布打包。
 # 前置条件：Apple 芯片的 macOS，有系统自带的 expect。不联网、不用 sudo、不碰真实的 Clash：HOME 是临时目录，系统命令用替身。
 # 用法：bash tests/test_install_experience.sh          全部，各组同时跑，约半分钟
-#       bash tests/test_install_experience.sh 组名     只跑一组：download watch brew log misc release
+#       bash tests/test_install_experience.sh 组名     只跑一组：download watch base log misc release
 set -uo pipefail
 
 usage() { sed -n '2,5p' "$0" | sed 's/^# \{0,1\}//'; }
-ROOT=$(cd "$(dirname "$0")/.." && pwd); GROUPS_ALL='download watch brew log misc release'
+ROOT=$(cd "$(dirname "$0")/.." && pwd); GROUPS_ALL='download watch base log misc release'
 case "${1:-}" in
   -h|--help) usage; exit 0 ;;
   '') d=$(mktemp -d); pids=''; bad=0
       for g in $GROUPS_ALL; do /bin/bash "$0" "$g" > "$d/$g" 2>&1 & pids="$pids $g:$!"; done
       for x in $pids; do wait "${x#*:}" || bad=1; cat "$d/${x%%:*}"; done
       rm -rf "$d"; exit "$bad" ;;
-  download|watch|brew|log|misc|release) ;;
+  download|watch|base|log|misc|release) ;;
   *) echo "不认识的参数：$1，用法见 -h" >&2; exit 2 ;;
 esac
 
@@ -129,45 +129,95 @@ part 'watch_slow 名 "$HOME/dl" 0 1000000 sh -c "sleep 0.2; rm \"$HOME/dl/a\"; s
 part 'for i in $(seq 200); do watch_slow 名 - 0 60 true; done; echo 完'; has '命令立即结束，连跑 200 次不挂' 完; hasnt '没有多余的系统提示' Terminated
 part 'i=0; bash -c "trap \"\" TERM; exec -a '"$T"'/stubborn sleep 30" & add_bg $!; sleep 0.3; stop_bg; echo 完'; has '不听话的进程也能结束' 完; want '没有残留进程' "$(alive)" 无
 ;;
-brew)
-# PKG_BIN 指到临时目录，as_root 只记录；pkgutil、stat、sw_vers 用替身
-brew_env() {
-  fresh; fake_curl; src; B="$T/c/brewbin"; mkdir -p "$B"
-  printf '{"tag_name":"7.0.25","assets":[{"name":"Homebrew.pkg","digest":"sha256:%s","browser_download_url":"https://github.com/Homebrew/brew/releases/download/7.0.25/Homebrew.pkg"}]}' "$(sha "$S/src")" > "$S/api"
-  stub sw_vers 'cat "$S/os" 2>/dev/null || echo 26.1'
-  stub stat 'if [ "${!#}" = /dev/console ]; then cat "$S/console" 2>/dev/null || id -un; else exec /usr/bin/stat "$@"; fi'
-  stub pkgutil '[ ! -e "$S/badsign" ] || exit 1; [ -e "$S/nonotary" ] || echo "   Notarization: trusted by the Apple notary service"; echo "    1. Developer ID Installer: Some One ($(cat "$S/team" 2>/dev/null || echo 927JGANW46))"'
+base)
+# as_root 只记录；系统命令用替身
+base_env() {
+  fresh
   stub xcode-select 'case "$1" in -p) [ -e "$S/clt" ] ;; --install) echo popup >> "$S/root"; touch "$S/clt" ;; esac'
   stub softwareupdate '[ ! -e "$S/label" ] || echo "* Label: Command Line Tools for Xcode 26.5-26.5"'
-  touch "$S/clt"
-  PRE='PKG_BIN='"$B"'; BREW_USER_FILE=$S/plist; CLT_DIR=$S/CLT; CLT_FLAG=$S/flag; CLT_SLEEP=0.1
+  PRE='CLT_DIR=$S/CLT; CLT_FLAG=$S/flag; CLT_SLEEP=0.1
     as_root() { echo "${*/$HOME/~}" >> "$S/root"; case "$1" in
-      */installer) printf "#!/bin/bash\nif [ \"\$1\" = --cache ]; then echo $S/cache; else echo brew \$* noupdate=\${HOMEBREW_NO_AUTO_UPDATE:-}; fi\n" > "$PKG_BIN/brew"; chmod +x "$PKG_BIN/brew" ;;
       */softwareupdate) mkdir -p "$CLT_DIR/usr/bin"; printf "#!/bin/bash\n" > "$CLT_DIR/usr/bin/python3"; chmod +x "$CLT_DIR/usr/bin/python3"; touch "$S/clt" ;; esac; }'
 }
 root_did() { if [ -f "$S/root" ]; then grep -c "$1" "$S/root"; else echo 0; fi; }
-brew_env; PRE="$PRE; export HOMEBREW_NO_AUTO_UPDATE=mine"; part 'platform_base; echo "之后=$HOMEBREW_NO_AUTO_UPDATE"'; has '首次安装后也不动用户自己的设置' '之后=mine'
-brew_env; part platform_base
-want '装上 Homebrew' "$RC $(root_did installer)" '0 1'; has '核对过校验值' '校验值与官方一致'; has '第一次不做自动更新' 'brew install pipx noupdate=1'
-want '装完删掉缓存' "$(cache)" 0
-part platform_base; want '已装时跳过' "$RC $(root_did installer)" '0 1'; has '跳过提示' 'Homebrew 已安装'
-refused() { want "$1" "$RC $(root_did installer)" "$3 0"; has "$1：原因" "$2"; }
-brew_env; echo 14.7.1 > "$S/os"; part platform_base; refused '系统太旧' '需要 macOS 15 以上，这台电脑是 14.7.1' 3
-brew_env; echo other > "$S/console"; part platform_base; refused '登录桌面的是别人' '登录桌面的用户（other）' 3
-brew_env; touch "$S/plist"; part platform_base; refused '另外指定了安装用户' '另有指定' 3
-brew_env; touch "$S/badsign"; part platform_base; refused '签名无效' '没有通过苹果的签名' 1; want '签名无效时删掉缓存' "$(cache)" 0
-brew_env; touch "$S/nonotary"; part platform_base; refused '没有公证' '没有通过苹果的签名' 1
-brew_env; echo ZZZZ999999 > "$S/team"; part platform_base; want '换了签名人但校验值一致：只提醒' "$RC $(root_did installer)" '0 1'; has '提醒' '换了签名人（ZZZZ999999）'
-brew_env; echo ZZZZ999999 > "$S/team"; sed -i '' 's/"digest":"[^"]*",//' "$S/api"; part platform_base; refused '换了签名人又没有校验值' '又取不到官方校验值' 1
-brew_env; rm "$S/clt"; touch "$S/label"; part platform_base; want '用系统更新装命令行工具' "$RC $(root_did 'softwareupdate -i Command Line Tools for Xcode 26.5-26.5') $(root_did popup)" '0 1 0'
+base_env; touch "$S/clt"; part platform_base; want '命令行工具已装时跳过' "$RC $(root_did .)" '0 0'; has '跳过提示' '命令行工具已安装'
+base_env; touch "$S/label"; part platform_base; want '用系统更新装命令行工具' "$RC $(root_did 'softwareupdate -i Command Line Tools for Xcode 26.5-26.5') $(root_did popup)" '0 1 0'
 want '临时标记已删' "$([ -e "$S/flag" ] && echo 还在 || echo 已删)" 已删
-want 'Homebrew 先于命令行工具' "$(sed -n '1s/.*installer.*/installer/p' "$S/root")" installer
-brew_env; rm "$S/clt"; part platform_base; want '没有键盘时不等窗口' "$RC $(root_did popup)" '1 0'; has '给出命令' 'xcode-select --install'
+base_env; part platform_base; want '没有键盘时不等窗口' "$RC $(root_did popup)" '1 0'; has '给出命令' 'xcode-select --install'
 # 系统更新装不上：弹出系统窗口，原地等它装完
-brew_env; rm "$S/clt"; stub xcode-select 'case "$1" in -p) [ -e "$S/clt" ] ;; --install) echo popup >> "$S/root"
+base_env; stub xcode-select 'case "$1" in -p) [ -e "$S/clt" ] ;; --install) echo popup >> "$S/root"
   (sleep 2; mkdir -p "$S/CLT/usr/bin"; printf "#!/bin/bash\n" > "$S/CLT/usr/bin/python3"; chmod +x "$S/CLT/usr/bin/python3"; touch "$S/clt") >/dev/null 2>&1 & ;; esac'
-PTY=1 part platform_base; want '弹窗口后等到装完' "$RC $(root_did popup)" '0 1'; has '等待时报进度' '等命令行工具装完，已 1 分钟'; has '装完自动继续' 'brew install pipx'
-brew_env; printf '#!/bin/bash\necho "已有 brew noupdate=${HOMEBREW_NO_AUTO_UPDATE:-}"\n' > "$B/brew"; chmod +x "$B/brew"; PRE="$PRE; export HOMEBREW_NO_AUTO_UPDATE=mine"; part 'platform_base; echo "之后=$HOMEBREW_NO_AUTO_UPDATE"'; has '不动用户自己的设置' '之后=mine'
+PTY=1 part platform_base; want '弹窗口后等到装完' "$RC $(root_did popup)" '0 1'; has '等待时报进度' '等命令行工具装完，已 1 分钟'; has '装完自动继续' '[完成] 命令行工具已安装'
+
+# 三个工具。替身 Python：建环境时放两条命令和一个替身环境 Python；$S/pybad 存在时环境里的 Python 不能用
+py_env() {
+  fresh; mkdir -p "$S/CLT/usr/bin"; PRE='CLT_DIR=$S/CLT'
+  cat > "$S/envpy" <<'PY'
+#!/bin/bash
+case "$*" in
+  *'import pip'*) [ ! -e "$S/pybad" ] ;;
+  *'install --index-url'*) echo "装 ${!#}：$*"; [ ! -e "$S/pipfail" ] || exit 1
+    for i in "${!#}" "${!#}-extra"; do printf '#!/bin/bash\necho run\n' > "$(dirname "$0")/$i"; chmod +x "$(dirname "$0")/$i"; done ;;
+esac
+PY
+  cat > "$S/CLT/usr/bin/python3" <<'PY'
+#!/bin/bash
+case "$*" in
+  *'import ensurepip'*) [ ! -e "$S/nopy" ] ;;
+  *version_info*) [ ! -e "$S/oldpy" ] ;;
+  *venv*) echo "建 $*"; d="${!#}"; rm -rf "$d"; mkdir -p "$d/bin"; cp "$S/envpy" "$d/bin/python3"; chmod +x "$d/bin/python3"
+    touch "$d/bin/pip3" "$d/bin/activate"; chmod +x "$d/bin/pip3"; rm -f "$S/pybad" ;;
+esac
+PY
+  chmod +x "$S/CLT/usr/bin/python3"
+}
+bins() { find "$H/.local/bin" -mindepth 1 | sed 's#.*/##' | sort | tr '\n' ' '; }
+T1='install_py_tool tool-x tool-x'
+py_env; part "$T1"; want '装好，只链接工具自己的命令' "$RC $(bins)" '0 tool-x tool-x-extra '; hasnt '没有误报失败' '[失败]'; has '用官方源、不读用户的 pip 设置' '--isolated --disable-pip-version-check install --index-url https://pypi.org/simple tool-x'
+want '命令能运行' "$("$H/.local/bin/tool-x")" run
+part "$T1"; want '再次运行时跳过' "$RC $(count '^建')" '0 0'; has '跳过提示' 'tool-x 已安装'
+touch "$S/pybad"; part 'tool_ready tool-x || echo 坏了'; has '能看出环境坏了' 坏了; part "$T1"; want '环境坏了会重装' "$RC $(count '^建') $(count '\[完成\]')" '0 1 1'
+py_env; stub tool-x 'echo old'; part "$T1"; want '别的方式装的不动' "$RC $(count '^建') $("$H/.local/bin/tool-x")" '0 0 old'
+py_env; stub tool-x-extra 'echo mine'; part "$T1"; want '同名的普通文件不覆盖' "$RC $("$H/.local/bin/tool-x-extra")" '0 mine'; has '有提醒' '是别的文件，没有覆盖'
+py_env; touch "$S/pipfail"; part "$T1"; want '安装失败时停下，没有留下命令' "$RC $(bins)" '1 '; rm "$S/pipfail"; part "$T1"; want '失败后重跑能装好' "$RC $(bins)" '0 tool-x tool-x-extra '
+py_env; touch "$S/oldpy"; part "$T1"; want 'Python 太旧时停在安装之前' "$RC $(count '^建')" '3 0'; has '说明怎么办' '更新命令行工具'
+py_env; touch "$S/nopy"; part "$T1"; want 'Python 不能运行时停下' "$RC $(count '^建')" '3 0'; has '提到 Xcode' '同意许可'
+
+# Codex。替身官方脚本按真脚本的方式下载：地址、参数都一样
+CX=https://releases.openai.com/codex/releases/0.180.0/codex-package-aarch64-apple-darwin.tar.gz
+codex_env() {
+  fresh; fake_curl; src; PRE=''
+  printf '{"tag_name":"rust-v0.180.0","assets":[{"name":"codex-package-aarch64-apple-darwin.tar.gz","digest":"sha256:%s","browser_download_url":"%s"}]}' "$(sha "$S/src")" "$CX" > "$S/api"
+  cat > "$S/installer" <<'SH'
+echo "目录=$CODEX_HOME 不提问=$CODEX_NON_INTERACTIVE 装到=${CODEX_INSTALL_DIR:-缺省} 版本=${CODEX_RELEASE:-缺省}"
+[ ! -e "$S/instfail" ] || exit 9
+curl -fsSL --connect-timeout 10 --max-time 300 "$(cat "$S/wanturl")" -o "$HOME/pkg" || exit 1
+echo "拿到 $(shasum -a 256 "$HOME/pkg" | cut -d' ' -f1)"
+SH
+  echo "$CX" > "$S/wanturl"
+  mv "$H/.local/bin/curl" "$H/.local/bin/curl-real"
+  # 安装脚本本身也经 curl 下载，单独给
+  stub curl 'case "$*" in
+  *chatgpt.com/codex/install.sh*) [ ! -e "$S/noinst" ] || exit 7; cp "$S/installer" "${!#}" ;;
+  *api.github.com*) cat "$S/ghapi" 2>/dev/null || exit 22 ;;
+  *) exec curl-real "$@" ;; esac'
+}
+tmps() { find "$T/c/tmp" -mindepth 1 2>/dev/null | wc -l | tr -d ' '; }
+cx() { mkdir -p "$T/c/tmp"; TMPDIR="$T/c/tmp" part platform_install_codex; }
+reqs() { requests 2>/dev/null; }
+codex_env; cx; want '用上已经下好的包' "$RC $(reqs) $(count "拿到 $(sha "$S/src")")" '0 1 1'; has '核对过校验值' '校验值与官方一致'; want '装完没有留下缓存和临时文件' "$(cache) $(tmps)" '0 0'
+has '装到固定目录、不提问' "目录=$H/.local/share/ai-toolkit/codex 不提问=1"
+codex_env; export CODEX_HOME=/x CODEX_INSTALL_DIR=/y CODEX_RELEASE=0.1.0; cx; unset CODEX_HOME CODEX_INSTALL_DIR CODEX_RELEASE; has '不受用户环境变量影响' "目录=$H/.local/share/ai-toolkit/codex 不提问=1 装到=缺省 版本=缺省"
+codex_env; echo "${CX/0.180.0/0.181.0}" > "$S/wanturl"; cx; want '官方刚换新版时由官方脚本下载' "$RC $(reqs)" '0 2'
+codex_env; mv "$S/api" "$S/ghapi"; cx; want '下载站查不到时用 GitHub 的信息' "$RC $(reqs)" '0 1'
+codex_env; rm "$S/api"; cx; want '都查不到时由官方脚本下载' "$RC $(reqs)" '0 1'; has '说明没有进度' '改由官方脚本自己下载'
+codex_env; touch "$S/instfail"; cx; want '官方脚本失败时停下，保留下好的包' "$RC $(cache) $(tmps)" '1 1 0'; has '报退出码' '退出码 9'
+codex_env; touch "$S/noinst"; cx; want '取不到官方脚本时停下' "$RC $(tmps)" '1 0'; has '提示换节点' '换个节点'
+
+# 终端的 PATH：装了 Homebrew 才带它的目录
+fresh; PRE='PKG_BIN=$S/brewbin; MARK_BEGIN="# >>> t"; MARK_END="# <<< t"'; part 'setup_path; cat "$ZSHRC"'; want '没有 Homebrew 时不写它的目录' "$RC $(count brewbin)" '0 0'; has '写了自己的目录' 'export PATH="$HOME/.local/bin:$PATH"'
+part setup_path; has '再次运行时跳过' '新开终端的 PATH 已正确'
+mkdir "$S/brewbin"; printf '#!/bin/bash\n' > "$S/brewbin/brew"; chmod +x "$S/brewbin/brew"; part 'setup_path; cat "$ZSHRC"'; want '有 Homebrew 时补上' "$RC" 0; has '带它的目录' "export PATH=\"\$HOME/.local/bin:$S/brewbin:\$PATH\""
 ;;
 log)
 # 用真实的 install.sh 走到会停下的地方：--only clash 且不是管理员，退出码 3
@@ -179,7 +229,6 @@ admin() {
   for i in agent-net-guard-setup claude codex; do stub "$i" 'exit 0'; done
   stub agent-net-guard 'echo 替身; exit 1'
   for i in multi-claude multi-codex; do stub "$i" 'if [ "$1" = list ]; then echo "{\"accounts\":[]}"; fi'; done
-  for i in brew pipx; do printf '#!/bin/bash\n' > "$T/c/pkg/$i"; chmod +x "$T/c/pkg/$i"; done
 }
 run() { OUT=$(clean /bin/bash "$ROOT/install.sh" "$@" </dev/null 2>&1); RC=$?; }
 logs() { find "$H/Library/Logs/ai-toolkit" -name '*.log' 2>/dev/null | wc -l | tr -d ' '; }
@@ -224,11 +273,8 @@ part platform_check; want '能写时通过，不留探测目录' "$RC $(ls -A "$
 chmod 555 "$T/c/apps"; part platform_check; want '账号是管理员但写不进' "$RC" 3; has '提示重开终端' 'Command+Q'
 part 'DRY_RUN=1; platform_check'; want '预览不探测' "$RC" 0; part 'CHECK_ONLY=1; platform_check'; want '只检查不探测' "$RC" 0; chmod 755 "$T/c/apps"
 
-fresh; PRE=''; stub python3-good 'exit 0'; stub python3-bad 'exit 1'; stub sw_vers 'echo 26.1'
-stub pipx 'if [ "$1" = environment ]; then cat "$S/py"; else echo "pipx $*"; printf "#!/bin/bash\n" > "$HOME/.local/bin/tool-x"; chmod +x "$HOME/.local/bin/tool-x"; fi'
-echo "$H/.local/bin/python3-bad" > "$S/py"; part 'install_pipx_tool tool-x pkg-x'; want 'Python 不能用时停在安装之前' "$RC $(count 'pipx install pkg-x$')" '1 1'; has '报出系统版本' 'macOS 26.1'
-echo "$H/.local/bin/python3-good" > "$S/py"; part 'install_pipx_tool tool-x pkg-x'; want 'Python 能用时照常安装' "$RC" 0
-: > "$S/py"; rm "$H/.local/bin/tool-x"; part 'install_pipx_tool tool-x pkg-x'; want '看不出用哪个 Python 时不误报' "$RC" 0
+stub sw_vers 'echo 12.7.6'; part platform_check; want '系统低于 macOS 13 只提醒' "$RC" 0; has '提醒' 'Claude Code 要求 macOS 13 以上，这台电脑是 12.7.6'
+stub sw_vers 'echo 26.1'; part platform_check; hasnt '26.1 不提醒' '要求 macOS'
 
 # 结尾清单
 DONE='agent-net-guard() { :; }; multi-claude() { :; }; multi-codex() { :; }; clash_installed() { return 0; }; has_profile() { return 0; }; real_cmd() { echo /x; }; GUARD_ON=1; KILLSWITCH_BIN=/bin/sh'

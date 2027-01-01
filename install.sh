@@ -3,7 +3,7 @@
 #
 # 前置条件：
 #   - 目前支持 macOS（Apple 芯片）；用平时登录的管理员用户运行，不要加 sudo；
-#   - 在“终端”里直接运行，不要放后台：装 Homebrew 和 Clash 后台服务时要输入开机密码；
+#   - 在“终端”里直接运行，不要放后台：装命令行工具和 Clash 后台服务时要输入开机密码；
 #   - 整个工程目录一起拷过来；packages/ 里的离线包可有可无；
 #   - 要导入 Clash 配置的，把导出的 clash-config 目录放在工程外（位置见 -h），它含节点凭据，不要放进仓库。
 # 每一步先看是否已完成，已完成就跳过并提示。用法见 -h。兼容 macOS 自带的 bash 3.2。
@@ -139,8 +139,6 @@ cleanup() { trap - ERR; set +e; download_cleanup; platform_cleanup; show_log_pat
 trap cleanup EXIT
 
 export PATH="$LOCAL_BIN:$PKG_BIN:$PATH"
-# 新版 Homebrew 装带依赖的软件前会再问一次 [y/n]；用户已在本脚本里确认过，不再重复问。
-export HOMEBREW_NO_ASK=1
 
 # 配置含节点凭据，只在工程外找，避免跟着代码一起传上网
 find_conf_dir() {
@@ -166,7 +164,8 @@ do_check() {
   for i in agent-net-guard multi-claude multi-codex; do
     if ! wanted "$i"; then continue; fi
     if [ "$i" = agent-net-guard ]; then set -- agent-net-guard-setup; else set -- "$i"; fi
-    if real_cmd "$1" >/dev/null; then pass "${i} 已安装"
+    if tool_ready "$1"; then pass "${i} 已安装"
+    elif real_cmd "$1" >/dev/null; then fail "${i} 装了但不能用，重新运行 bash install.sh 会修好"
     elif [ -n "$ONLY" ]; then fail "${i} 没有安装"
     else warn "${i} 没有安装"; fi
   done

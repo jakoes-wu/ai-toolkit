@@ -34,10 +34,10 @@
    请用上面的命令下载，不要用浏览器。浏览器下载的文件会带“来自互联网”标记，装 Clash 时会停下来问要不要去掉。也可以把旧电脑上的工程目录用隔空投送传过来。
 
 3. 依次回答要不要装四个工具，直接回车就是“是”。
-4. 中途会要求输入开机密码（装 Homebrew 和命令行工具时在终端里输，装 Clash 后台服务时在弹出的窗口里输）。
+4. 中途会要求输入开机密码（装命令行工具时在终端里输，装 Clash 后台服务时在弹出的窗口里输）。
 5. 装完**新开一个终端窗口**，再按手工步骤第 7 步末尾测一次守护能否拦住。
 
-**看进度**：下载 Clash 和 Homebrew 时显示已下多少、速度和剩余时间，中断后重新运行会接着下。Claude Code 只显示已下多少，Codex 等用它们自己的进度条。出现 `[较慢]` 时可以在 Clash 里换个节点。
+**看进度**：下载 Clash 和 Codex 时显示已下多少、速度和剩余时间，中断后重新运行会接着下。Claude Code 只显示已下多少。命令行工具看不到进度，每分钟报一次用时。出现 `[较慢]` 时可以在 Clash 里换个节点。
 
 **结束时**会列出还没做的事和对应的命令，例如还没建账号、还没登录。
 
@@ -109,7 +109,7 @@ bash install.sh --only clash --force-import     # 新电脑
 - 测过（2026-12-27）：在真实的交互式终端里按 Tab 补全，以及开启过程对 `~/.zshrc` 的改动。
 - 测过（2026-12-27）：更新离线包，包括真实下载 2.6.0，以及下载中断、文件损坏、签名不对时保住原有离线包。
 - 测过（在现有电脑的临时目录里）：离线包、指定地址、GitHub 三种来源的安装，升级与不降级，配置导入、保留和强制覆盖，四个工具分开补装，重复运行。
-- 端到端测过（2026-12-26，GitHub 的 macOS 26 机器，先清掉 Homebrew 和开发工具）：从空白状态一次装好四个工具，约 4 分钟；后台服务运行，首次启动后全机流量经过节点；重跑执行 0 步；关掉 TUN 后 claude、codex 被拦住，恢复后 claude 又能启动。那里的节点是测试机上的本地代理，系统密码框也事先免掉了。
+- 端到端测过（2026-12-26 起，GitHub 的空白机器，先清掉 Homebrew 和开发工具；macOS 15 是 2027-01-01 加的）：从空白状态一次装好四个工具，约 4 分钟；后台服务运行，首次启动后全机流量经过节点；重跑执行 0 步；关掉 TUN 后 claude、codex 被拦住，恢复后 claude 又能启动。那里的节点是测试机上的本地代理，系统密码框也事先免掉了。
 - 没有测过：在密码框里输入开机密码、浏览器登录、在新电脑上用真实节点上网，这几步要在新电脑上确认。
 
 ## 手工步骤
@@ -138,9 +138,7 @@ route -n get 1.1.1.1 | grep interface
   interface: utun1024
 ```
 
-## 第 2 步：装基础工具
-
-### 2.1 命令行工具
+## 第 2 步：装命令行工具
 
 ```sh
 xcode-select --install
@@ -160,62 +158,16 @@ xcode-select -p
 /Library/Developer/CommandLineTools
 ```
 
-### 2.2 Homebrew
-
-```sh
-/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-```
-
-期望结果【示意】：中途要输入开机密码并按回车确认，最后出现 `Installation successful!`。
-
-```sh
-echo 'eval "$(/opt/homebrew/bin/brew shellenv)"' >> ~/.zprofile
-eval "$(/opt/homebrew/bin/brew shellenv)"
-```
-
-期望结果：两条都没有输出，没有输出就是成功。
-
-检查：
-
-```sh
-brew --version
-```
-
-期望结果【实测】，第一行是版本号：
-
-```text
-Homebrew 7.0.22-46-ga697335
-```
-
-### 2.3 Python 和 pipx
-
-```sh
-brew install python pipx
-pipx ensurepath
-```
-
-期望结果【示意】：第一条会列出要装的软件并问 `Do you want to proceed with the installation? [y/n]`，输入 `y`，结束时没有 `Error`；第二条提示已把 `~/.local/bin` 加进 PATH，或说明它已经在里面。
-
-检查：
-
-```sh
-pipx --version
-```
-
-期望结果【实测】：
-
-```text
-1.17.7
-```
-
 ## 第 3 步：装 Claude Code 和 Codex
 
 ```sh
 curl -fsSL https://claude.ai/install.sh | bash
-brew install --cask codex
+curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_HOME=~/.local/share/ai-toolkit/codex sh
 ```
 
-期望结果【示意】：两条结束时都提示安装成功，没有 `Error`。
+期望结果【示意】：两条结束时都提示安装成功，没有 `Error`。第二条最后问 `Start Codex now?`，直接回车。
+
+第二条里的 `CODEX_HOME=…` 不能省：省掉的话，程序会装进 `~/.codex`，以后用 multi-codex 换默认账号时，所有账号的 codex 都会启动不了。
 
 **新开一个终端窗口**，检查：
 
@@ -235,36 +187,28 @@ codex-cli 0.179.0
 
 ## 第 4 步：装三个工具
 
+每个工具建一个独立的 Python 环境，再把命令链接到 `~/.local/bin`。整段一起粘贴：
+
 ```sh
-pipx install agent-net-guard
-pipx install multi-claude-cli
-pipx install multi-codex
+mkdir -p ~/.local/bin ~/.local/share/ai-toolkit/envs
+for p in agent-net-guard multi-claude-cli multi-codex; do
+  d=~/.local/share/ai-toolkit/envs/$p
+  /usr/bin/python3 -m venv --clear "$d" && "$d/bin/python3" -m pip install --index-url https://pypi.org/simple "$p"
+done
+cd ~/.local/share/ai-toolkit/envs
+ln -sf "$PWD"/agent-net-guard/bin/{agent-net-guard,agent-net-guard-setup,clash-killswitch} ~/.local/bin/
+ln -sf "$PWD"/multi-claude-cli/bin/multi-claude "$PWD"/multi-codex/bin/multi-codex ~/.local/bin/
+cd
 ```
 
 第二个的安装名是 `multi-claude-cli`，装好后的命令仍是 `multi-claude`。
 
-期望结果【示意】，每条都会列出装好的包和命令，例如：
+期望结果【实测】，三个工具各有一行安装成功，例如：
 
 ```text
-  installed package agent-net-guard 0.3.0, ...
-  These apps are now available
-    - agent-net-guard
-    - agent-net-guard-setup
-    - clash-killswitch
-```
-
-检查：
-
-```sh
-pipx list --short
-```
-
-期望结果【示意】，三个都在：
-
-```text
-agent-net-guard 0.3.0
-multi-claude-cli 0.25.0
-multi-codex 0.15.0
+Successfully installed agent-net-guard-0.4.1
+Successfully installed multi-claude-cli-0.25.0
+Successfully installed multi-codex-0.15.0
 ```
 
 ## 第 5 步：启用 agent-net-guard
@@ -561,13 +505,23 @@ multi-claude import ~/work-settings.tar.gz work
 
 ## 以后升级
 
+三个工具：
+
 ```sh
-pipx upgrade-all
+for d in ~/.local/share/ai-toolkit/envs/*; do "$d/bin/python3" -m pip install -U --index-url https://pypi.org/simple "$(basename "$d")"; done
 agent-net-guard-setup install-shim
 agent-net-guard-setup install-shim --check
 ```
 
-第二条不能省，否则守护用的还是旧版。期望结果：第三条每行都是“已是最新”。
+第二条不能省，否则守护用的还是旧版。期望结果：第三条每行都是“已是最新”。以前用 pipx 装的，第一条换成 `pipx upgrade-all`。
+
+Codex：
+
+```sh
+curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_HOME=~/.local/share/ai-toolkit/codex CODEX_NON_INTERACTIVE=1 sh
+```
+
+`CODEX_HOME=…` 不能省，原因见第 3 步。以前用 Homebrew 装的，改用 `brew upgrade --cask codex`。Claude Code 会自己升级。
 
 Clash 分两步，先更新离线包，再升级已安装的（升级时会短暂断网）：
 
@@ -589,16 +543,26 @@ bash install.sh --only clash
 
    ```sh
    rm -r ~/.local/share/agent-net-guard ~/.config/agent-net-guard
-   pipx uninstall agent-net-guard
+   rm -r ~/.local/share/ai-toolkit/envs/agent-net-guard
+   rm ~/.local/bin/{agent-net-guard,agent-net-guard-setup,clash-killswitch}
    ```
 
-3. **multi-claude、multi-codex**：运行 `pipx uninstall multi-claude-cli multi-codex`。账号目录和登录会保留。
+3. **multi-claude、multi-codex**：账号目录和登录会保留。
+
+   ```sh
+   rm -r ~/.local/share/ai-toolkit/envs/{multi-claude-cli,multi-codex}
+   rm ~/.local/bin/{multi-claude,multi-codex}
+   ```
+
+   以前用 pipx 装的，这两项里的删除命令换成 `pipx uninstall 名称`，名称是 agent-net-guard、multi-claude-cli、multi-codex。
 4. **终端设置**：删掉 `~/.zshrc` 里 `# >>> ai-toolkit PATH >>>` 到 `# <<< ai-toolkit PATH <<<` 之间的内容。每次改动前的备份在 `~/.zshrc.bak.日期`。
-   Tab 补全是另外两段，标记分别是 `ai-toolkit completion` 和 `multi-codex completion`，删掉即可；再删掉 `~/.local/share/ai-toolkit/`。以后再做完整安装会重新加上。
+   Tab 补全是另外两段，标记分别是 `ai-toolkit completion` 和 `multi-codex completion`，删掉即可；再删掉 `~/.local/share/ai-toolkit/completion.zsh`。同一目录里还有工具和 Codex 的程序，不要整个删。以后再做完整安装会重新加上。
 5. **Clash 配置**：强制导入前的备份在 `~/Library/Application Support/` 下，名字以 `io.github.clash-verge-rev.clash-verge-rev.bak.` 开头。
 6. **日志和下载缓存**：删掉 `~/Library/Logs/ai-toolkit/`（里面可能有登录信息）和 `~/Library/Caches/ai-toolkit/`。
 
-Homebrew、Claude Code、Codex 可能还有别的用途，不在此列。
+7. **Codex**：删掉 `~/.local/share/ai-toolkit/codex`、`~/.local/bin/codex` 和 `~/.local/bin/codex-code-mode-host`。
+
+Claude Code 和命令行工具可能还有别的用途，不在此列。
 
 ## 常见问题
 
@@ -610,8 +574,8 @@ Homebrew、Claude Code、Codex 可能还有别的用途，不在此列。
 | “Clash 处于直连模式” | 改成规则或全局模式 |
 | 会话中途卡住不动 | 多半是网络断了被暂停，恢复 Clash 后自动继续 |
 | “当前终端不能往‘应用程序’里写” | 账号是打开终端之后才设为管理员的。按 Command+Q 完全退出终端，重新打开再运行 |
-| “系统……太旧，新版 Python 在上面不能正常运行” | 在“系统设置 → 通用 → 软件更新”里升级系统，再重新运行，会接着装 |
-| “Homebrew 需要 macOS 15 以上” | 同上，先升级系统 |
+| “命令行工具太旧” | 在“系统设置 → 通用 → 软件更新”里更新命令行工具，再重新运行 |
+| 运行工具时报 `No module named …` | 苹果更新了自带的 Python。重新运行 `bash install.sh`，会自动重装 |
 | 装 Clash 时问“来自互联网”标记 | 安装包是用浏览器下载的。选“是”接着装；不想去掉就按第 2 步的命令重新下载 |
 | 登录页打不开 | 先跑 `agent-net-guard check`，再检查 Clash 节点 |
 

@@ -25,9 +25,9 @@ browser: macOS marks browser downloads as coming from the internet, and the inst
 - **Four tools, all optional.** Clash Verge Rev, [agent-net-guard](https://github.com/jakoes-wu/agent-net-guard),
   [multi-claude](https://github.com/jakoes-wu/multi-claude) and [multi-codex](https://github.com/jakoes-wu/multi-codex).
   Skip any of them now and add it later.
-- **Safe to run again.** Finished steps are skipped, and interrupted Clash Verge and Homebrew
+- **Safe to run again.** Finished steps are skipped, and interrupted Clash Verge and Codex
   downloads pick up where they stopped.
-- **Shows where it is.** Clash Verge and Homebrew downloads show progress and time left. You also get a hint when
+- **Shows where it is.** Clash Verge and Codex downloads show progress and time left. You also get a hint when
   the network is slow, and a list of what is left to do.
 - **Brings your Clash settings along.** Export them on the old Mac, import them on the new one.
 - **Checks what it installs.** Clash Verge is installed only if it carries the official developer signature.
@@ -43,17 +43,19 @@ browser: macOS marks browser downloads as coming from the internet, and the inst
 | multi-claude | Installs Claude Code too, and turns on Tab completion in `~/.zshrc` |
 | multi-codex | Installs Codex too |
 
-The last three also install Homebrew, the Xcode command line tools and pipx if they are missing, and add a marked
-block to `~/.zshrc` (backed up first).
+The last three also install the Xcode command line tools if they are missing, and add a marked block to `~/.zshrc`
+(backed up first). They run on the Python that Apple ships with those tools, each in its own environment under
+`~/.local/share/ai-toolkit/`. Codex is installed there too, with OpenAI's official installer. Homebrew is not needed,
+and tools you already installed with Homebrew or pipx are left as they are.
 
 A full install also turns on Tab completion for `bash install.sh`, and multi-codex gets its own completion turned on.
 Each adds a marked block to `~/.zshrc` (backed up first).
 
 ## Prerequisites
 
-A Mac with Apple silicon and an administrator account; macOS 15 or later if Homebrew is not installed yet. Do not use
-`sudo`; you are asked for your password when Homebrew, the command line tools and the Clash background service are
-installed. Homebrew comes from its official package, whose signature is checked first.
+A Mac with Apple silicon and an administrator account. Claude Code needs macOS 13 or later; on older systems the
+installer warns you and carries on. Do not use `sudo`; you are asked for your password when the command line tools and
+the Clash background service are installed.
 
 ## Bring your Clash settings
 
@@ -94,9 +96,10 @@ installed unless you say yes.
 
 ## What has been tested
 
-- On a GitHub-hosted macOS 26 machine, after removing Homebrew and the developer tools: a full install, a second run
+- On GitHub-hosted macOS 15 and 26 machines, after removing Homebrew and the developer tools: a full install, a second run
   that changed nothing, and `claude` and `codex` being blocked when Clash's TUN was off. It used a made-up Clash
   configuration, and the system password dialog was disabled there.
+- Not tested on macOS 13 and 14.
 - Not tested automatically: typing the password into the dialog, signing in through the browser.
 - Not supported: Intel Macs, Linux, Windows.
 

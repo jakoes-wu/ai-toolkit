@@ -47,18 +47,20 @@ remote_size() {
     awk 'tolower($1) ~ /^http\// {n = ""; ok = ($2 ~ /^2/)} ok && tolower($1) == "content-length:" {n = $2} END {if (n + 0 > 0) print n}'
 }
 
-# 查 GitHub 发布页里的一个文件，输出“版本 地址 sha256”，查不到输出空，没有校验值时第三项为空。
-# 参数：仓库、发布（latest 或 tags/标签）、文件名的正则
-release_asset() {
-  { curl -fsSL -m 20 --retry 3 --retry-all-errors "https://api.github.com/repos/$1/releases/$2" 2>/dev/null || true; } |
-    ASSET="$3" /usr/bin/perl -MJSON::PP -0777 -ne '
+# 查发布信息里的一个文件，输出“版本 地址 sha256”，查不到输出空，没有校验值时第三项为空。
+# 参数：发布信息的地址（GitHub 接口的格式，OpenAI 自己的下载站也用这种格式）、文件名的正则
+release_asset_at() {
+  { curl -fsSL -m 20 --retry 3 --retry-all-errors "$1" 2>/dev/null || true; } |
+    ASSET="$2" /usr/bin/perl -MJSON::PP -0777 -ne '
       my $r = eval { decode_json($_) } or exit;
       my ($a) = grep { $_->{name} =~ /$ENV{ASSET}/ } @{ $r->{assets} || [] } or exit;
-      my ($v) = ($r->{tag_name} || "") =~ /^v?([0-9][0-9A-Za-z.\-]*)$/ or exit;
+      my ($v) = ($r->{tag_name} || "") =~ /^(?:rust-)?v?([0-9][0-9A-Za-z.\-]*)$/ or exit;
       my ($s) = ($a->{digest} || "") =~ /^sha256:([0-9a-f]{64})$/;
       my $u = $a->{browser_download_url};
-      print "$v $u " . ($s || "") if $u =~ m{^https://github\.com/[\w./\-]+$};' || true
+      print "$v $u " . ($s || "") if $u =~ m{^https://(?:github\.com|releases\.openai\.com/codex)/[\w./\-]+$};' || true
 }
+# 参数：仓库、发布（latest 或 tags/标签）、文件名的正则
+release_asset() { release_asset_at "https://api.github.com/repos/$1/releases/$2" "$3"; }
 
 # 接口有访问次数限制，取不到时用发布页的跳转地址查最新版本号（没有校验值）
 latest_version() {
@@ -229,7 +231,7 @@ watch_loop() {
   done
 }
 
-# 运行一个自己管下载的命令（brew、pipx、官方脚本），太久没动静时提示。命令的退出码原样返回。
+# 运行一个自己管下载的命令（pip、官方脚本），太久没动静时提示。命令的退出码原样返回。
 # 参数：显示名、下载目录（没有就写 -）、报什么（1 报已下载量，0 不报，2 看不到下载量、只每分钟报一次用时）、多少秒没动静算慢、命令……
 # 命令必须在前台、监视在后台：反过来命令就读不到键盘输入。
 watch_slow() {

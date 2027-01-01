@@ -24,8 +24,8 @@ bash install.sh              # 每个工具都先问要不要装，需要时会�
 - **四个工具，都可选装。** Clash Verge Rev、[agent-net-guard](https://github.com/jakoes-wu/agent-net-guard)、
   [multi-claude](https://github.com/jakoes-wu/multi-claude)、[multi-codex](https://github.com/jakoes-wu/multi-codex)。
   这次不装的，以后可以补装。
-- **可以反复运行。** 已完成的步骤会跳过，Clash Verge 和 Homebrew 下到一半中断的会接着下。
-- **看得到进度。** Clash Verge 和 Homebrew 显示下载进度和剩余时间，网络慢了会提示，结束时列出还没做的事。
+- **可以反复运行。** 已完成的步骤会跳过，Clash Verge 和 Codex 下到一半中断的会接着下。
+- **看得到进度。** Clash Verge 和 Codex 显示下载进度和剩余时间，网络慢了会提示，结束时列出还没做的事。
 - **带走 Clash 设置。** 在旧电脑上导出，到新电脑上导入。
 - **装之前先核对。** Clash Verge 通过官方开发者签名核对才会安装。
 
@@ -40,14 +40,16 @@ bash install.sh              # 每个工具都先问要不要装，需要时会�
 | multi-claude | 同时安装 Claude Code，并在 `~/.zshrc` 里开启 Tab 补全 |
 | multi-codex | 同时安装 Codex |
 
-后三个还会在缺少时安装 Homebrew、Xcode 命令行工具和 pipx，并在 `~/.zshrc` 里加一段带标记的设置（先备份）。
+后三个还会在缺少时安装 Xcode 命令行工具，并在 `~/.zshrc` 里加一段带标记的设置（先备份）。它们用命令行工具里苹果自带的
+Python 运行，各有独立的环境，放在 `~/.local/share/ai-toolkit/`；Codex 用 OpenAI 官方脚本安装，也放在那里。不需要
+Homebrew；已经用 Homebrew 或 pipx 装好的工具不会动。
 
 完整安装还会为 `bash install.sh` 开启 Tab 补全；multi-codex 会开启它自带的补全。两者都会在 `~/.zshrc` 里加一段带标记的设置（先备份）。
 
 ## 准备工作
 
-Apple 芯片的 Mac，管理员账户；还没装 Homebrew 的，要 macOS 15 以上。不要加 `sudo`；安装 Homebrew、命令行工具和 Clash
-后台服务时会要求输入开机密码。Homebrew 用它的官方安装包安装，装之前核对签名。
+Apple 芯片的 Mac，管理员账户。Claude Code 要求 macOS 13 以上，系统更旧时会提醒，然后继续安装。不要加 `sudo`；安装命令行
+工具和 Clash 后台服务时会要求输入开机密码。
 
 ## 带走 Clash 设置
 
@@ -85,8 +87,9 @@ Clash 不能正常工作时，agent-net-guard 只装不打开；multi-claude、m
 
 ## 测过什么
 
-- 在 GitHub 的 macOS 26 机器上，先清掉 Homebrew 和开发工具，再测：完整安装；再运行一次没有任何改动；关掉 Clash 的
+- 在 GitHub 的 macOS 15 和 26 机器上，先清掉 Homebrew 和开发工具，再测：完整安装；再运行一次没有任何改动；关掉 Clash 的
   TUN 后 `claude`、`codex` 被拦住。用的是虚构的 Clash 配置，系统密码框在那里是免掉的。
+- 没有在 macOS 13、14 上测过。
 - 没有自动测过：在密码框里输入密码、在浏览器里登录。
 - 不支持：Intel 芯片的 Mac、Linux、Windows。
 

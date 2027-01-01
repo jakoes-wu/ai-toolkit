@@ -4,11 +4,15 @@
 #   clash_installed、clash_install、clash_ready、clash_verify、clash_update_package；并设置 PKG_BIN、CLASH_REASON、CLASH_PLANNED。
 
 # shellcheck disable=SC1111  # 提示里的中文引号是有意的
-PKG_BIN="${AI_TOOLKIT_PKG_BIN:-/opt/homebrew/bin}"   # 包管理器放命令的目录；环境变量只给测试用
+# Homebrew 放命令的目录。本脚本不装它，只用来找用户已经用它装好的工具；环境变量只给测试用
+# shellcheck disable=SC2034  # install.sh 和 lib/tools.sh 使用
+PKG_BIN="${AI_TOOLKIT_PKG_BIN:-/opt/homebrew/bin}"
 
 platform_check() {
   [ "$(uname -s)" = Darwin ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = 1 ] ||
     die '这台电脑不是 Apple 芯片的 Mac，平台 macos-arm64 不适用' 3
+  local os; os=$(sw_vers -productVersion)
+  if ! version_ge "$os" 13; then warn "Claude Code 要求 macOS 13 以上，这台电脑是 ${os}，可能装不上；其它的照常安装"; fi
   if [ "$(id -u)" = 0 ]; then die '不要用 sudo 或 root 运行，请用平时登录的用户' 3; fi
   # 只检查、只下载离线包、只开补全都不需要管理员权限
   if [ "$CHECK_ONLY$UPDATE_PACKAGE$SETUP_COMPLETION" = 000 ] && [[ " $(id -Gn) " != *' admin '* ]]; then
@@ -27,46 +31,9 @@ platform_check() {
 # 系统询问密码和以管理员身份运行都用系统自带的程序：PATH 里用户目录排在最前，同名命令会被优先使用
 as_root() { /usr/bin/sudo "$@"; }
 
-BREW_REPO=Homebrew/brew
-BREW_TEAM=927JGANW46                    # Homebrew 官方安装包的苹果开发者编号（7.0.25 实测）；是个人证书，将来可能换人
-BREW_USER_FILE=/var/tmp/.homebrew_pkg_user.plist
 CLT_DIR=/Library/Developer/CommandLineTools
 CLT_FLAG=/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress
 CLT_FLAG_MADE=0
-
-# 用官方安装包装 Homebrew。不用官方脚本：它用 git 下载，看不到进度，断了要从头来
-install_brew() {
-  local os console ver='' url='' sha='' out team
-  os=$(sw_vers -productVersion)
-  version_ge "$os" 15 || die "Homebrew 需要 macOS 15 以上，这台电脑是 ${os}。请先在“系统设置 → 通用 → 软件更新”里升级，再重新运行" 3
-  # 官方安装包装给登录桌面的用户，不是运行命令的用户；两者不同（如远程登录）时会装到别人名下
-  console=$(stat -f %Su /dev/console)
-  if [ "$console" != "$(id -un)" ] || [ -e "$BREW_USER_FILE" ]; then
-    die "Homebrew 会装给登录桌面的用户（${console}$([ ! -e "$BREW_USER_FILE" ] || echo "，且 ${BREW_USER_FILE} 另有指定")），不是当前用户。请在这台电脑的桌面上打开终端运行" 3
-  fi
-  read -r ver url sha <<EOT
-$(release_asset "$BREW_REPO" latest '^Homebrew\.pkg$')
-EOT
-  if [ -z "$url" ]; then
-    ver=$(latest_version "$BREW_REPO")
-    if [ -z "$ver" ]; then die '查不到 Homebrew 的最新版本。请确认能打开 github.com 后重新运行'; fi
-    url="https://github.com/$BREW_REPO/releases/download/$ver/Homebrew.pkg"
-  fi
-  download "$url" '' "$sha"
-  # 校验值一致说明就是官方发布的那个文件，编号变了只提醒；没有校验值时只能靠编号认人
-  if ! out=$(trap - ERR; pkgutil --check-signature "$DL_FILE" 2>&1) || ! grep -q 'Notarization: trusted' <<<"$out"; then
-    drop_download; die 'Homebrew 安装包没有通过苹果的签名和公证核对，没有安装'
-  fi
-  team=$(sed -nE 's/^ *1\. Developer ID Installer: .*\(([A-Z0-9]+)\)$/\1/p' <<<"$out")
-  if [ "$team" != "$BREW_TEAM" ]; then
-    if [ -z "$sha" ]; then drop_download; die "Homebrew 安装包的签名人不是已知的官方编号（${team:-未知}），又取不到官方校验值，没有安装。请稍后重试"; fi
-    warn "Homebrew 安装包换了签名人（${team:-未知}），校验值与官方一致，继续安装"
-  fi
-  pass 'Homebrew 安装包签名有效，已通过苹果公证'
-  say "正在安装 Homebrew ${ver}，可能要几分钟，请按提示输入开机密码"
-  as_root /usr/sbin/installer -pkg "$DL_FILE" -target / || die 'Homebrew 没有装上，原因见上面的输出'
-  drop_download
-}
 
 clt_ready() { xcode-select -p >/dev/null 2>&1 && [ -x "$CLT_DIR/usr/bin/python3" ]; }
 
@@ -99,55 +66,73 @@ CLT_SLEEP=5
 clear_clt_flag() { if [ "$CLT_FLAG_MADE" = 1 ]; then rm -f "$CLT_FLAG"; CLT_FLAG_MADE=0; fi; }
 
 platform_base() {
-  local fresh=0
-  step '安装 Homebrew 和命令行工具'
-  if [ -x "$PKG_BIN/brew" ]; then
-    skip 'Homebrew 已安装'
-  elif todo '安装 Homebrew（要输入开机密码）'; then
-    install_brew
-    [ -x "$PKG_BIN/brew" ] || die 'Homebrew 没有装上'
-    # 刚装的就是最新版；不关掉的话，第一次 brew install 会先做一次看不到进度的更新
-    fresh=1
-    ok 'Homebrew 已安装'
-  fi
-  # 放在 Homebrew 之后：先有命令行工具的话，Homebrew 安装包会用 git 联网取一遍更新，没有进度也停不下来。
-  # 守护用系统的 /usr/bin/python3 运行，没有命令行工具它就起不来。
+  step '安装命令行工具'
+  # 守护和三个工具都用苹果自带的 Python 运行，它在命令行工具里
   if xcode-select -p >/dev/null 2>&1; then
     skip '命令行工具已安装'
   elif todo '安装命令行工具'; then
     install_clt
     ok '命令行工具已安装'
   fi
-
-  step '安装 pipx'
-  if real_cmd pipx >/dev/null; then
-    skip 'pipx 已安装'
-  elif todo 'brew install pipx'; then
-    if [ "$fresh" = 1 ]; then HOMEBREW_NO_AUTO_UPDATE=1 brew_install pipx pipx; else brew_install pipx pipx; fi
-    ok 'pipx 已安装'
-  fi
 }
 
-# 参数：显示名、传给 brew install 的参数……
-brew_install() {
-  local label="$1"; shift
-  watch_slow "$label" "$("$PKG_BIN/brew" --cache)/downloads" 0 60 "$PKG_BIN/brew" install "$@"
-}
-
-platform_install_codex() { brew_install Codex --cask codex; }
-
-# pipx 用的 Python 能不能正常工作。系统版本低于 Homebrew 编译它时所用的版本，会缺系统库里的函数，
-# pip 一启动就崩，报错看不出原因，所以装之前先试。
+# 选定建工具环境用的 Python，结果放在 SYS_PY。不用 Homebrew 的：它按新系统编译，旧系统上 pip 一启动就崩。
+# 命令行工具里有就用那一份：只用 /usr/bin/python3 的话，选中 Xcode 时环境会绑在 Xcode 上，删掉 Xcode 工具就坏了。
+SYS_PY=''
 platform_check_python() {
-  local py
-  py=$(pipx environment --value PIPX_DEFAULT_PYTHON 2>/dev/null || true)
-  if [ ! -x "$py" ]; then py=$(head -1 "$(real_cmd pipx)" | sed -E 's/^#! *//; s/ .*$//'); fi
-  # 首行也可能是 env 或 sh，那就看不出用的是哪个 Python，不判断
-  case "$(basename "$py")" in python*) ;; *) return 0 ;; esac
-  if [ -x "$py" ] && ! "$py" -c 'import pyexpat' >/dev/null 2>&1; then
-    die "这台电脑的系统（macOS $(sw_vers -productVersion)）太旧，新版 Python 在上面不能正常运行。请先在“系统设置 → 通用 → 软件更新”里升级系统，再重新运行，会接着装"
-  fi
+  SYS_PY="$CLT_DIR/usr/bin/python3"
+  if [ ! -x "$SYS_PY" ]; then SYS_PY=/usr/bin/python3; fi
+  "$SYS_PY" -I -c 'import ensurepip, venv' ||
+    die '苹果自带的 Python 不能运行，原因见上面的输出。用的是 Xcode 的，请先打开一次 Xcode 同意许可，再重新运行' 3
+  "$SYS_PY" -I -c 'import sys; sys.exit(sys.version_info < (3, 9))' ||
+    die '命令行工具太旧（自带的 Python 低于 3.9）。请在“系统设置 → 通用 → 软件更新”里更新命令行工具，再重新运行' 3
 }
+
+CODEX_META=https://releases.openai.com/codex/channels/latest
+CODEX_PKG='^codex-package-aarch64-apple-darwin\.tar\.gz$'
+# 程序放在固定目录，不能用官方脚本默认的 ~/.codex：multi-codex 换默认账号时会搬走或改指它，所有账号的 codex 就都启动不了
+CODEX_DIR="$HOME/.local/share/ai-toolkit/codex"
+CODEX_TMP=''
+
+# 用 OpenAI 官方脚本装 Codex。它下载安装包时没有进度、不能接着下、5 分钟没下完就从头来，所以先自己下好，再让它用现成的。
+platform_install_codex() {
+  local ver='' url='' sha='' rc=0
+  read -r ver url sha <<EOT
+$(release_asset_at "$CODEX_META" "$CODEX_PKG")
+EOT
+  if [ -z "$url" ]; then
+    read -r ver url sha <<EOT
+$(release_asset openai/codex latest "$CODEX_PKG")
+EOT
+  fi
+  if [ -n "$url" ]; then say "Codex 最新版是 ${ver}"; download "$url" '' "$sha"
+  else warn '查不到 Codex 的安装包地址，改由官方脚本自己下载，它不显示进度'; fi
+  CODEX_TMP=$(mktemp -d)
+  curl -fsSL -m 60 --retry 3 https://chatgpt.com/codex/install.sh -o "$CODEX_TMP/install.sh" ||
+    die '下载 Codex 官方安装脚本失败。请确认能打开 chatgpt.com，或换个节点后重新运行'
+  # 替官方脚本下载的 curl：要的正好是已下好的那个就给它，其它照常下载。官方脚本会自己再核一遍校验值
+  mkdir "$CODEX_TMP/bin"
+  cat > "$CODEX_TMP/bin/curl" <<'SHIM'
+#!/bin/bash
+out=''; hit=0; prev=''
+for a in "$@"; do
+  if [ "$prev" = -o ]; then out="$a"; fi
+  if [ -n "$AI_TOOLKIT_URL" ] && [ "$a" = "$AI_TOOLKIT_URL" ]; then hit=1; fi
+  prev="$a"
+done
+if [ "$hit" = 1 ] && [ -n "$out" ]; then echo '==> 使用已经下载好的安装包'; exec cp "$AI_TOOLKIT_FILE" "$out"; fi
+exec "$AI_TOOLKIT_CURL" "$@"
+SHIM
+  chmod +x "$CODEX_TMP/bin/curl"
+  watch_slow Codex - 2 0 env -u CODEX_INSTALL_DIR -u CODEX_RELEASE -u CODEX_INSTALL_DAEMON_ONLY -u CODEX_INSTALLER_USE_RELEASES_OPENAI_COM \
+    CODEX_HOME="$CODEX_DIR" CODEX_NON_INTERACTIVE=1 \
+    AI_TOOLKIT_URL="$url" AI_TOOLKIT_FILE="$DL_FILE" AI_TOOLKIT_CURL="$(command -v curl)" PATH="$CODEX_TMP/bin:$PATH" \
+    /bin/sh "$CODEX_TMP/install.sh" || rc=$?
+  clear_codex_tmp
+  if [ "$rc" != 0 ]; then die "Codex 官方安装脚本出错（退出码 ${rc}），原因见上面的输出。处理后重新运行即可"; fi
+  if [ -n "$url" ]; then drop_download; fi
+}
+clear_codex_tmp() { if [ -n "$CODEX_TMP" ]; then rm -rf "$CODEX_TMP"; CODEX_TMP=''; fi; }
 
 # ---------------- Clash Verge Rev ----------------
 
@@ -163,7 +148,7 @@ SOCK="${AGENT_NET_GUARD_SOCK:-/var/run/clash-verge-service/users/$(id -u)/verge-
 CLASH_TMP=''; CLASH_MNT=''; SIGN_ERR=''; CLASH_REASON=''; CLASH_PLANNED=0
 
 platform_cleanup() {
-  clear_clt_flag
+  clear_clt_flag; clear_codex_tmp
   if [ -n "$CLASH_MNT" ]; then hdiutil detach "$CLASH_MNT" -quiet >/dev/null 2>&1 || true; CLASH_MNT=''; fi
   if [ -n "$CLASH_TMP" ]; then rm -rf "$CLASH_TMP"; CLASH_TMP=''; fi
 }

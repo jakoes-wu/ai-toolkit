@@ -7,7 +7,11 @@ env:
   RUN: env -i HOME=/Users/runner USER=runner LOGNAME=runner TERM=xterm LANG=en_US.UTF-8 PATH=/usr/bin:/bin:/usr/sbin:/sbin
 jobs:
   install:
-    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -30,7 +34,9 @@ jobs:
           cp -R tests/e2e/clash-config ~/ai-toolkit-private/
       - name: 清成接近新电脑的状态
         run: |
-          sw_vers; echo "登录桌面的用户：$(stat -f %Su /dev/console)"   # Homebrew 安装包装给这个用户
+          sw_vers
+          # Homebrew 的新版 Python 要用系统里的这个函数，旧系统没有就装不了工具；我们不依赖它，这里只记录
+          /usr/bin/perl -MDynaLoader -e 'my $l = DynaLoader::dl_load_file("/usr/lib/libexpat.1.dylib") or exit 2; print DynaLoader::dl_find_symbol($l, $ARGV[0]) ? "系统有新版 expat 函数\n" : "系统没有新版 expat 函数\n"' XML_SetAllocTrackerActivationThreshold
           curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/uninstall.sh -o /tmp/un.sh
           NONINTERACTIVE=1 /bin/bash /tmp/un.sh --force > /tmp/un.log 2>&1 || tail -20 /tmp/un.log
           sudo rm -rf /opt/homebrew /etc/paths.d/homebrew /Library/Developer/CommandLineTools
@@ -53,8 +59,11 @@ jobs:
         run: |
           nohup bash tests/e2e/watchdog.sh > /tmp/watchdog.log 2>&1 &
           bash tests/e2e/shots.sh "$PWD/install.sh" "$PWD/out"
-          # 清空后 Homebrew 和命令行工具都要由脚本装上；日志里应当有完整过程
-          /opt/homebrew/bin/brew --version; xcode-select -p
+          # 命令行工具要由脚本装上，Homebrew 和 pipx 不应当出现；日志里应当有完整过程
+          xcode-select -p
+          if [ -e /opt/homebrew ] || [ -e ~/.local/bin/pipx ]; then echo '不该装 Homebrew 或 pipx'; exit 1; fi
+          for c in agent-net-guard multi-claude multi-codex codex; do readlink ~/.local/bin/$c | grep '/.local/share/ai-toolkit/'; done
+          grep '使用已经下载好的安装包' ~/Library/Logs/ai-toolkit/install-*.log
           grep '运行结束' ~/Library/Logs/ai-toolkit/install-*.log
       - name: 核对
         run: set -o pipefail; $RUN /bin/bash tests/e2e/verify.sh "$PWD/install.sh" basic 2>&1 | tee out/2-basic.log
@@ -70,7 +79,7 @@ jobs:
           tail -n 40 "$HOME/Library/Application Support/io.github.clash-verge-rev.clash-verge-rev/logs/"*.log || true
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: out, path: out, retention-days: 3}
+        with: {name: "out-${{ matrix.os }}", path: out, retention-days: 3}
       - name: 停掉 Clash，恢复测试机原来的网络
         if: always()
         run: |
