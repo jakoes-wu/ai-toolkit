@@ -70,7 +70,7 @@ EOT
 
 clt_ready() { xcode-select -p >/dev/null 2>&1 && [ -x "$CLT_DIR/usr/bin/python3" ]; }
 
-# 装命令行工具：先用系统更新（能看到百分比），不行再弹系统的安装窗口并原地等
+# 装命令行工具：先用系统更新（它不显示百分比，所以每分钟报一次用时），不行再弹系统的安装窗口并原地等
 install_clt() {
   local label i=0
   say '向苹果查询命令行工具，约 1 分钟'
@@ -79,7 +79,7 @@ install_clt() {
   label=$({ softwareupdate -l 2>/dev/null || true; } | sed -nE 's/^.*Label: (Command Line Tools.*)$/\1/p' | sort -V | tail -1)
   if [ -n "$label" ]; then
     say "安装 ${label}，要下载几百 MB，请按提示输入开机密码"
-    if as_root /usr/sbin/softwareupdate -i "$label" && [ -d "$CLT_DIR" ]; then
+    if watch_slow 命令行工具 - 2 0 as_root /usr/sbin/softwareupdate -i "$label" && [ -d "$CLT_DIR" ]; then
       as_root /usr/bin/xcode-select --switch "$CLT_DIR" || true
     fi
   fi

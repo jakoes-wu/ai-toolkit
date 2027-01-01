@@ -206,9 +206,14 @@ drop_download() { drop_download_file; DL_FILE=''; unlock_cache; }
 
 # 看着一个目录，太久没有新内容就提示。在后台运行，主脚本不在了就自己退出
 watch_loop() {
-  local label="$1" dir="$2" report="$3" limit="$4" size last=0 quiet=0 wait_hint=0
+  local label="$1" dir="$2" report="$3" limit="$4" size last=0 quiet=0 wait_hint=0 secs=0
   trap - ERR; set +e
   while sleep "$WATCH_SLEEP" >/dev/null 2>&1 && kill -0 $$ 2>/dev/null; do
+    if [ "$report" = 2 ]; then
+      secs=$((secs + 10))
+      if [ $((secs % 60)) = 0 ]; then say "[进度] ${label} 还在进行，已 $((secs / 60)) 分钟。它自己不显示百分比，装完会自动继续"; fi
+      continue
+    fi
     size=0
     if [ "$dir" != - ]; then size=$(du -sk "$dir" 2>/dev/null | cut -f1); size=${size:-0}; fi
     if [ "$report" = 1 ] && [ "$size" -gt 0 ]; then say "[进度] ${label} 安装中，已下载 $(human $((size * 1024)))"; fi
@@ -223,7 +228,7 @@ watch_loop() {
 }
 
 # 运行一个自己管下载的命令（brew、pipx、官方脚本），太久没动静时提示。命令的退出码原样返回。
-# 参数：显示名、下载目录（没有就写 -）、要不要报已下载量（1/0）、多少秒没动静算慢、命令……
+# 参数：显示名、下载目录（没有就写 -）、报什么（1 报已下载量，0 不报，2 看不到下载量、只每分钟报一次用时）、多少秒没动静算慢、命令……
 # 命令必须在前台、监视在后台：反过来命令就读不到键盘输入。
 watch_slow() {
   local rc=0
