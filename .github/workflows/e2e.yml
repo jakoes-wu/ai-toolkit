@@ -52,8 +52,7 @@ jobs:
       - name: 从零安装
         run: |
           nohup bash tests/e2e/watchdog.sh > /tmp/watchdog.log 2>&1 &
-          mkdir -p out; set -o pipefail
-          $RUN /usr/bin/expect tests/e2e/drive.exp "$PWD/install.sh" 2>&1 | tee out/1-install.log
+          bash tests/e2e/shots.sh "$PWD/install.sh" "$PWD/out"
           # 清空后 Homebrew 和命令行工具都要由脚本装上；日志里应当有完整过程
           /opt/homebrew/bin/brew --version; xcode-select -p
           grep '运行结束' ~/Library/Logs/ai-toolkit/install-*.log
@@ -66,6 +65,7 @@ jobs:
         if: always()
         run: |
           exec > out/4-info.log 2>&1
+          cp ~/Library/Logs/ai-toolkit/install-*.log out/ || true   # 脚本自己记的安装日志
           cat /tmp/watchdog.log || true; tail -30 /tmp/node.log || true
           tail -n 40 "$HOME/Library/Application Support/io.github.clash-verge-rev.clash-verge-rev/logs/"*.log || true
       - uses: actions/upload-artifact@v4
