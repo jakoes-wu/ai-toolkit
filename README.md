@@ -106,8 +106,11 @@ be used; the script checks this first and tells you.
 - On GitHub-hosted macOS 15 and 26 machines, after removing Homebrew and the developer tools: a full install, a second run
   that changed nothing, and `claude` and `codex` being blocked when Clash's TUN was off. It used a made-up Clash
   configuration, and the system password dialog was disabled there.
+- Killswitch: installed for real on the same machines. It turned itself off again both when the Mac could not get online
+  and when the terminal window was closed during the check. Turning it on and staying online was tested by hand on one Mac
+  with macOS 27.
 - Not tested on macOS 13 and 14.
-- Not tested automatically: typing the password into the dialog, signing in through the browser, turning on the system-wide killswitch for real.
+- Not tested automatically: typing the password into the dialog, signing in through the browser.
 - Not supported: Intel Macs, Linux, Windows.
 
 ## Uninstalling
