@@ -376,24 +376,33 @@ want '临时目录和暂存目录都清掉' "$(ls -d "$K/stg" 2>/dev/null | wc -
 answers y y; ks; want '重跑：跳过安装，两个都开' "$RC $(did) $(st intent) $(st dns_guard.enabled)" '0 on|config dns-guard on 1.1.1.1 8.8.8.8| on true'; has '提前给出关闭命令' "killswitch-root off"
 ks; want '都做完后重跑什么也不做' "$RC $(did)$(count '^问：')" '0 0'
 want '确认上网时不走代理、不读用户的 curl 设置' "$(grep -vc -- '^-q .*--noproxy \*' "$S/net")" 0
-ks_env; answers y y y; ks; want '一次全部打开' "$RC $(st intent) $(st dns_guard.enabled)" '0 on true'
+ks_env; mkdir "$K/tmp"; answers y y y; TMPDIR="$K/tmp" ks; want '一次全部打开' "$RC $(st intent) $(st dns_guard.enabled)" '0 on true'
+want '导出两次，临时目录都清掉' "$(ls -A "$K/tmp" | wc -l | tr -d ' ')" 0
 
 # 节点地址断网开关认不了：不问、不装。真正的解析规则在 agent-net-guard 里，这里换成一份最小的，端到端测试用真的
 ks_env; cat > "$K/pkg/killswitch-root" <<'KS'
-class KillswitchError(Exception): pass
+LANG = "en"
+class KillswitchError(Exception):
+    def text(self): return self.args[0] if LANG == "zh" else "not zh"
 def parse_clash_yaml(text): return text.split(), [], "utun1024"
 def validate_clash(servers, excludes, device):
     for s in servers:
-        if not s.strip("'").startswith("192.0.2."): raise KillswitchError(s)
+        if not s.strip("'").startswith("192.0.2."): raise KillswitchError("直连名单里有网段\x1b[31m")
+    return servers, excludes
+def merge_allow(nodes, excludes, extra):
+    if len(nodes) > 2: raise KillswitchError("超过上限")
 KS
 PRE="$PRE; KS_CLT_PY=/usr/bin/python3"
 nodes() { echo "$1" > "$K/data/clash-verge.yaml"; answers n; ks; }
 nodes "192.0.2.1 hk.example.com 'jp.example.com'"; want '节点是域名：不问不装' "$RC $(did)$(count '^问：')" '1 0'; has '节点是域名：说明' '有 3 个节点，其中 2 个的地址是域名'
-nodes '127.0.0.1'; want '节点是内网地址：不问不装' "$RC $(did)$(count '^问：')" '1 0'; has '节点是内网地址：说明' '例如节点地址是内网地址'
+nodes '127.0.0.1/32'; want '别的原因：不问不装' "$RC $(did)$(count '^问：')" '1 0'; has '别的原因：用断网开关给的说法，去掉控制字符' '用不了断网开关：直连名单里有网段 [31m。改好 Clash 配置'; hasnt '别的原因：不让人换订阅' '订阅'
+nodes '192.0.2.1 192.0.2.2 192.0.2.3'; has '地址太多：先说明' '用不了断网开关：超过上限'
 nodes "192.0.2.1 '192.0.2.2'"; has '节点都是 IP：照常问' '问：是否安装整机断网开关'
+LC_ALL=C nodes '127.0.0.1'; has '终端不是中文环境也能说明' '直连名单里有网段'
 echo 'raise SystemExit(3)' > "$K/pkg/killswitch-root"; nodes hk.example.com; has '查不出来时照常问' '问：是否安装整机断网开关'
 echo 'class KillswitchError(Exception): pass
-def parse_clash_yaml(text): raise KillswitchError(text)' > "$K/pkg/killswitch-root"; answers n; part 'setup_killswitch; ks_optional; echo "没做成 $KS_FAILED"'
+def parse_clash_yaml(text): raise KillswitchError(text)' > "$K/pkg/killswitch-root"; nodes 127.0.0.1; has '拿不到原因时照常问' '问：是否安装整机断网开关'
+PRE="$PRE; ks_node_problem() { echo '其它 原因'; }"; answers n; part 'setup_killswitch; ks_optional; echo "没做成 $KS_FAILED"'
 want '完整安装时只说明，结尾不再建议去装' "$RC $(count '^问：')$(count '暂不处理断网开关')$(count '可选，没有安装')$(count '没做成 0')" '0 0101'
 
 installed; answers y; touch "$S/neterr"; ks; want '打开后不通：自动关回' "$RC $(did) $(st intent)" '1 on|off| off'; has '不通：说明' '打开后上不了网，已关回'; hasnt '不通：不接着问' '是否打开查号码保护'
@@ -430,7 +439,7 @@ for s in HUP INT QUIT TERM TSTP; do kill -"$s" "$p"; done; wait "$p"; want '打�
 else
 ks_env; answers y; touch "$S/tamper"; ks; want '校验值对不上：不安装，暂存目录删掉' "$RC $(did) $(ls -d "$K/stg" 2>/dev/null)" '1  '; has '校验值不符：说明' 'killswitch-root 的校验值对不上'
 ks_env; answers y; touch "$S/noyes"; ks; want '名单没输 yes' "$RC $(st intent)" '1 off'; has '没输 yes：记进清单' '还没有生成放行名单'
-P="$PRE"; PRE="$PRE; ks_node_problem() { echo '1 1'; }"; rm "$S/noyes"; answers y; ks; want '没设置完、节点又用不了：不接着问' "$RC $(did)$(count '^问：')" '1 0'; PRE="$P"
+P="$PRE"; PRE="$PRE; ks_node_problem() { echo '域名 1 1'; }"; rm "$S/noyes"; answers y; ks; want '没设置完、节点又用不了：不接着问' "$RC $(did)$(count '^问：')" '1 0'; PRE="$P"
 answers y n; ks; want '重跑接着做' "$RC $(did) $(st allow)" '0 reload| 1'
 ks_env; answers y; touch "$S/noyes"; ks; touch "$S/nokey"; ks; want '没有键盘时不做设置' "$RC $(did)" '1 '
 installed; echo '# 新版' >> "$K/pkg/killswitch-root"; ks; want '程序不同、没同意更新' "$RC $(did)" '0 '; has '问更新' '是否更新'

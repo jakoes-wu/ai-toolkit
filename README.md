@@ -98,7 +98,7 @@ installed unless you say yes.
 **System-wide killswitch (optional)**: once it is on, the whole Mac loses internet access whenever Clash quits. A full
 install asks about it at the end; pressing Return, or using `--yes`, means no. After turning it on, the script checks
 that you can still get online and turns it off again if you cannot. To add it later, run `bash install.sh --killswitch`.
-It can only allow Clash nodes by IP address. If any node in your subscription uses a domain name, the killswitch cannot
+It can only allow Clash nodes by public IPv4 address. If any node in your subscription uses a domain name, the killswitch cannot
 be used; the script checks this first and tells you.
 
 ## What has been tested

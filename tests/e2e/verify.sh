@@ -34,7 +34,7 @@ want '开始时没有装' "$([ -e "$KS" ] && echo 有 || echo 没有)" 没有
 Y="$HOME/Library/Application Support/io.github.clash-verge-rev.clash-verge-rev/clash-verge.yaml"
 node() { sed -i '' "s/server: $1\$/server: $2/" "$Y"; want "节点地址换成 $2" "$(grep -c "server: $2\$" "$Y")" 1; }
 echo '--- 断网开关认不了节点地址：不问、不装'
-ks "$1" yes; want '节点是内网地址时退出码' "$rc" 1; has '说明原因' '例如节点地址是内网地址'
+ks "$1" yes; want '节点是内网地址时退出码' "$rc" 1; has '说明原因' '节点 server不是公网地址：127.0.0.1。改好 Clash 配置'
 node '127\.0\.0\.1' demo.example.com
 ks "$1" yes; want '节点是域名时退出码' "$rc" 1; has '说明是域名' '有 1 个节点，其中 1 个的地址是域名'
 want '都没有装' "$([ -e "$KS" ] && echo 有 || echo 没有)" 没有

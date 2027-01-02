@@ -78,11 +78,14 @@ ks_export() {
   [ -n "$KS_SHA_BIN" ] && [ -n "$KS_SHA_PLIST" ] && [ -n "$KS_SHA_INST" ]
 }
 
-# 查 Clash 节点地址断网开关认不认。认不了时输出“域名节点数 节点总数”或 other；认得了、或没法判断，都不输出。
+# 查现在的 Clash 配置断网开关认不认。认不了时输出“域名 域名节点数 节点总数”，或“其它 断网开关自己给的原因”；
+# 认得了、或没法判断，都不输出。
 # 直接用断网开关自己的解析和校验，不另写一份：两边规则不一致，会拦住本来能用的人。只以当前用户运行，不改任何东西
 ks_node_problem() {
   "$KS_CLT_PY" -I -c '
 import ipaddress, sys
+def out(s):   # 原因里可能带配置里的文字，去掉控制字符；直接写 UTF-8，不受终端语言设置影响
+    sys.stdout.buffer.write("".join(c if c.isprintable() else " " for c in s).encode("utf-8", "replace"))
 m = {"__name__": "ks"}
 exec(compile(open(sys.argv[1], encoding="utf-8").read(), "killswitch-root", "exec"), m)
 def domain(raw):
@@ -94,23 +97,25 @@ def domain(raw):
 servers = []
 try:
     servers, excludes, device = m["parse_clash_yaml"](open(sys.argv[2], encoding="utf-8", errors="replace").read())
-    m["validate_clash"](servers, excludes, device)
-except m["KillswitchError"]:
+    nodes, direct = m["validate_clash"](servers, excludes, device)
+    m["merge_allow"](nodes, direct, [])   # 放行地址的数量上限在这一步查
+except m["KillswitchError"] as e:
     n = sum(map(domain, servers))
-    print("%d %d" % (n, len(servers)) if n else "other")
+    m["LANG"] = "zh"
+    out("域名 %d %d" % (n, len(servers)) if n else "其它 " + e.text())
 ' "$KS_TMP/killswitch-root" "$DATA/clash-verge.yaml" 2>/dev/null || true
 }
 
-# 节点地址认不了就不往下问：否则要装完、输过密码，到生成放行名单时才发现用不了
+# 认不了就不往下问：否则要装完、输过密码，到生成放行名单时才发现用不了
 ks_fit() {
   local r
   r=$(ks_node_problem)
   case "$r" in
     '') return 0 ;;
-    other) r='Clash 配置里有它认不了的地址，例如节点地址是内网地址' ;;
-    *) r="Clash 有 ${r#* } 个节点，其中 ${r% *} 个的地址是域名，而它只能按 IP 地址放行节点" ;;
+    '域名 '*) r="${r#* }"; r="Clash 有 ${r#* } 个节点，其中 ${r% *} 个的地址是域名，而它只能按 IP 地址放行节点。换成节点地址是公网 IPv4 的订阅后再来" ;;
+    *) r="${r#* }。改好 Clash 配置后再来" ;;
   esac
-  KS_UNFIT=1; ks_unready "现在的节点用不了断网开关：${r}。换成节点地址是公网 IP 的订阅后再来"
+  KS_UNFIT=1; ks_unready "现在的 Clash 配置用不了断网开关：${r}"
   return 1
 }
 
