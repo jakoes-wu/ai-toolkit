@@ -74,6 +74,7 @@ python3 scripts/export_clash_config.py    # 写到 ~/ai-toolkit-private/clash-co
 | `--force-import` | 先备份，再覆盖现有的 Clash 设置 |
 | `--update-package` | 只把官方最新版 Clash Verge 安装包下载到 `packages/`，供离线安装；不动已安装的 Clash |
 | `--setup-completion` | 只开启本脚本在 zsh 里的 Tab 补全。新开终端后，输入 `bash install.sh --` 再按 Tab |
+| `--killswitch` | 只处理整机断网开关：安装、打开、打开查号码保护（DNS 保护），逐项询问，默认都不做 |
 | `--claude 名单`、`--codex 名单` | 要建的账号 |
 | `--lang zh\|en` | agent-net-guard 和 multi-claude 的提示语言；不给时会问，默认中文 |
 | `--platform 名称` | 留给其它系统，目前只有 `macos-arm64` |
@@ -85,12 +86,15 @@ python3 scripts/export_clash_config.py    # 写到 ~/ai-toolkit-private/clash-co
 
 Clash 不能正常工作时，agent-net-guard 只装不打开；multi-claude、multi-codex 除非明确选“是”，否则不装。
 
+**整机断网开关（可选）**：打开后 Clash 一退出，整台电脑都上不了外网。完整安装的最后会问要不要装，直接回车和 `--yes` 都是不装。
+打开后脚本会马上确认能不能上网，不通就自动关回。以后要装或打开，运行 `bash install.sh --killswitch`。
+
 ## 测过什么
 
 - 在 GitHub 的 macOS 15 和 26 机器上，先清掉 Homebrew 和开发工具，再测：完整安装；再运行一次没有任何改动；关掉 Clash 的
   TUN 后 `claude`、`codex` 被拦住。用的是虚构的 Clash 配置，系统密码框在那里是免掉的。
 - 没有在 macOS 13、14 上测过。
-- 没有自动测过：在密码框里输入密码、在浏览器里登录。
+- 没有自动测过：在密码框里输入密码、在浏览器里登录、真正打开整机断网开关。
 - 不支持：Intel 芯片的 Mac、Linux、Windows。
 
 ## 卸载

@@ -29,14 +29,15 @@ _ai_toolkit_install() {
 
   local _ai_toolkit_root=${script:h}
   local install='--check --force-import --only --clash-url --clash-config --claude --codex --lang'
-  local alone='--update-package --setup-completion'   # 这两个只能单独用
+  local alone='--update-package --setup-completion --killswitch'   # 这三个只能单独用
   _arguments \
     "($alone)--only[只处理列出的项，逗号分隔]:项目:_ai_toolkit_items" \
     "($alone)--clash-url[从指定的 https 地址下载 Clash]:地址: " \
     "($alone)--clash-config[导出的 Clash 配置目录]:目录:_files -/" \
     "($alone)--force-import[用导出的配置覆盖现有配置（先备份）]" \
-    "($install --setup-completion)--update-package[只更新 packages/ 里的 Clash 离线包]" \
-    "($install --update-package)--setup-completion[只开启本脚本的 Tab 补全]" \
+    "($install --setup-completion --killswitch)--update-package[只更新 packages/ 里的 Clash 离线包]" \
+    "($install --update-package --killswitch)--setup-completion[只开启本脚本的 Tab 补全]" \
+    "($install --update-package --setup-completion)--killswitch[只处理整机断网开关，逐项询问]" \
     "($alone)--claude[要建的 Claude 账号，逗号分隔]:账号: _ai_toolkit_accounts claude" \
     "($alone)--codex[要建的 Codex 账号，逗号分隔]:账号: _ai_toolkit_accounts codex" \
     "($alone)--lang[工具的提示语言]:语言:(zh en)" \

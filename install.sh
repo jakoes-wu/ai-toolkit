@@ -22,7 +22,7 @@ MARK_END='# <<< ai-toolkit PATH <<<'
 COMPLETION_FILE="$HOME/.local/share/ai-toolkit/completion.zsh"   # 补全脚本放固定位置，工程目录可能被移走或删掉
 
 PLATFORM=macos-arm64
-ONLY=''; CLASH_URL=''; FORCE_IMPORT=0; UPDATE_PACKAGE=0; SETUP_COMPLETION=0
+ONLY=''; CLASH_URL=''; FORCE_IMPORT=0; UPDATE_PACKAGE=0; SETUP_COMPLETION=0; KILLSWITCH=0
 CHECK_ONLY=0; DRY_RUN=0; ASSUME_YES=0
 CLAUDE_NAMES=''; CODEX_NAMES=''; TOOL_LANG=''
 GUARD_ON=0; PENDING=''
@@ -41,6 +41,7 @@ ai-toolkit：安装 Clash、agent-net-guard、multi-claude、multi-codex
   --force-import       用导出的配置覆盖现有 Clash 配置（先备份）
   --update-package     只把 packages/ 里的 Clash 离线包更新到官方最新版，不动已安装的 Clash
   --setup-completion   只开启本脚本的 Tab 补全（zsh），完整安装时会自动开启
+  --killswitch         只处理整机断网开关：安装、打开、打开查号码保护，逐项询问，默认都不做
   --claude 名单        要建的 Claude 账号，逗号分隔；不给时安装中会询问，可回车跳过
   --codex 名单         要建的 Codex 账号，同上
   --lang zh|en         agent-net-guard、multi-claude 的提示语言；不给时询问，默认中文
@@ -59,6 +60,7 @@ ai-toolkit：安装 Clash、agent-net-guard、multi-claude、multi-codex
   bash install.sh --only clash --force-import            换了新导出的配置后重新导入
   bash install.sh --update-package                       更新离线包，已是最新就跳过
   bash install.sh --setup-completion                     开启后新开终端，输入 bash install.sh -- 再按 Tab
+  bash install.sh --killswitch                           以后补装或打开断网开关
   bash install.sh --check
   bash install.sh --dry-run
   bash install.sh --yes --claude work
@@ -78,7 +80,7 @@ USAGE
 # shellcheck source=lib/common.sh
 . "$ROOT/lib/common.sh"
 
-# 与 --update-package、--setup-completion 冲突的选项，记下来等参数读完再报错，与先后顺序无关
+# 与 --update-package、--setup-completion、--killswitch 冲突的选项，记下来等参数读完再报错，与先后顺序无关
 CONFLICT=''
 
 bad_arg() { echo "$1，用法见 -h" >&2; exit 2; }
@@ -94,6 +96,7 @@ while [ $# -gt 0 ]; do
     --force-import) FORCE_IMPORT=1 ;;
     --update-package) UPDATE_PACKAGE=1 ;;
     --setup-completion) SETUP_COMPLETION=1 ;;
+    --killswitch) KILLSWITCH=1 ;;
     -y|--yes) ASSUME_YES=1 ;;
     --only|--clash-url|--clash-config|--claude|--codex|--lang|--platform)
       if [ $# -lt 2 ] || [ -z "$2" ]; then bad_arg "$1 后面要写内容"; fi
@@ -123,8 +126,10 @@ while [ $# -gt 0 ]; do
 done
 }
 parse_args "$@"
-# 这两个选项只做一件事，不做安装；一起写时报错，免得用户以为都做了
+# 这三个选项只做一件事，不做安装；一起写时报错，免得用户以为都做了
 if [ "$UPDATE_PACKAGE" = 1 ] && [ "$SETUP_COMPLETION" = 1 ]; then bad_arg '--update-package 不能和 --setup-completion 一起用'; fi
+if [ "$KILLSWITCH" = 1 ] && [ "$UPDATE_PACKAGE$SETUP_COMPLETION" != 00 ]; then bad_arg '--killswitch 不能和 --update-package、--setup-completion 一起用'; fi
+if [ "$KILLSWITCH" = 1 ] && [ -n "$CONFLICT" ]; then bad_arg "--killswitch 不能和 $CONFLICT 一起用"; fi
 if [ "$UPDATE_PACKAGE" = 1 ] && [ -n "$CONFLICT" ]; then bad_arg "--update-package 不能和 $CONFLICT 一起用"; fi
 if [ "$SETUP_COMPLETION" = 1 ] && [ -n "$CONFLICT" ]; then bad_arg "--setup-completion 不能和 $CONFLICT 一起用"; fi
 
@@ -134,8 +139,10 @@ if [ "$SETUP_COMPLETION" = 1 ] && [ -n "$CONFLICT" ]; then bad_arg "--setup-comp
 . "$ROOT/platforms/$PLATFORM.sh"
 # shellcheck source=lib/tools.sh
 . "$ROOT/lib/tools.sh"
+# shellcheck source=lib/killswitch.sh
+. "$ROOT/lib/killswitch.sh"
 # 先收拾再打印：关窗口时打印可能失败，不能因此留下后台进程或没卸载的安装包
-cleanup() { trap - ERR; set +e; download_cleanup; platform_cleanup; show_log_path; }
+cleanup() { trap - ERR; set +e; download_cleanup; platform_cleanup; killswitch_cleanup; show_log_path; }
 trap cleanup EXIT
 
 export PATH="$LOCAL_BIN:$PKG_BIN:$PATH"
@@ -189,6 +196,7 @@ pass '系统符合要求'
 if [ "$CHECK_ONLY" = 1 ]; then do_check; exit 0; fi
 if [ "$UPDATE_PACKAGE" = 1 ]; then clash_update_package; exit 0; fi
 if [ "$SETUP_COMPLETION" = 1 ]; then setup_completion; exit 0; fi
+if [ "$KILLSWITCH" = 1 ]; then setup_killswitch; ks_finish; exit 0; fi
 
 find_conf_dir
 if wanted clash; then
@@ -206,6 +214,6 @@ if wanted agent-net-guard; then
 fi
 if wanted multi-claude; then setup_claude; fi
 if wanted multi-codex; then setup_codex; fi
-# 用 --only 补装某一项时不顺带改终端设置
-if [ -z "$ONLY" ]; then setup_completion; fi
+# 用 --only 补装某一项时不顺带改终端设置，也不问断网开关
+if [ -z "$ONLY" ]; then setup_completion; setup_killswitch; fi
 finish

@@ -108,8 +108,9 @@ tab 'C5 Claude 账号' "$P --claude w" "$P --claude work,"
 tab 'C5 多个账号' "$P --claude work,alpha2,a" "$P --claude work,alpha2,alpha,"
 tab 'C5 Codex 账号' "$P --codex beta" "$P --codex beta" beta2
 tab 'C6 更新离线包时不提示安装选项' "$P --update-package --" - '--dry-run --platform' '--only --lang --setup-completion --check'
-tab 'C6 开启补全时不提示安装选项' "$P --setup-completion --" - '--dry-run' '--only --lang --update-package'
-tab 'C6 安装时不提示单独用的选项' "$P --only clash --" - '--lang --force-import' '--update-package --setup-completion'
+tab 'C6 开启补全时不提示安装选项' "$P --setup-completion --" - '--dry-run' '--only --lang --update-package --killswitch'
+tab 'C6 处理断网开关时不提示安装选项' "$P --killswitch --" - '--dry-run --yes' '--only --lang --update-package --setup-completion'
+tab 'C6 安装时不提示单独用的选项' "$P --only clash --" - '--lang --force-import' '--update-package --setup-completion --killswitch'
 tab 'C7 别的工程没有本工程的选项' 'bash other/install.sh --upd' 'bash other/install.sh --upd' '' '--update-package'
 tab 'C7 别的工程照常补文件名' 'bash other/install.sh other/subf' 'bash other/install.sh other/subfile'
 tab '不执行命令行里的内容' "bash \$(>$T/evil)/install.sh --upd" - ''

@@ -5,6 +5,7 @@ eval spawn /bin/bash $argv
 expect {
   -re {现在登录[^\n]*\[Y/n\]} { send "n\r"; exp_continue }
   -re {\[Y/n\]} { send "\r"; exp_continue }
+  -re {(断网开关|查号码保护)[^\n]*\[y/N\]} { send "n\r"; exp_continue }
   -re {\[y/N\]} { puts "DRIVE_UNEXPECTED_DEFAULT_NO"; set bad 98; send "n\r"; exp_continue }
   "work,personal" { send "work\r"; exp_continue }
   timeout { puts "DRIVE_TIMEOUT"; exit 99 }
