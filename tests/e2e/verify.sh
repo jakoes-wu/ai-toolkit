@@ -37,12 +37,13 @@ echo '--- 换成公网地址后重跑，接着设置'
 # 断网开关只读这份文件，Clash 已经在运行、不会重新读它；名单从不生效，地址用哪个都行
 sed -i '' 's/server: 127\.0\.0\.1$/server: 1.1.1.1/' "$HOME/Library/Application Support/io.github.clash-verge-rev.clash-verge-rev/clash-verge.yaml"
 ks "$1"; want '接着设置的退出码' "$rc" 0; has '问过是否接着做' '是否接着做'; has '问过是否打开' '是否打开断网开关'
-want '仍然没有打开' "$(st intent)" off; want '放行名单 1 条' "$(st allow)" 1; want 'Clash 用户已设好' "$(st clash_config)" ok
+want '仍然没有打开' "$(st intent)" off; want '放行名单 1 条' "$(st allow)" 1
 want '程序归 root 所有' "$(stat -f '%Su:%Sg %Lp' "$KS")" 'root:wheel 755'
 d=$(mktemp -d); "$HOME/.local/bin/agent-net-guard-setup" killswitch-files --out "$d" >/dev/null
 want '程序与工具自带的一致' "$(shasum -a 256 < "$KS")" "$(shasum -a 256 < "$d/killswitch-root")"
 want '后台程序与工具自带的一致' "$(shasum -a 256 < "$PL")" "$(shasum -a 256 < "$d/$(basename "$PL")")"; rm -rf "$d"
 want '后台自检在运行' "$(a=$(st checked_at); sleep 25; [ "$(st checked_at)" -gt "$a" ] && echo 是 || echo 否)" 是
+want '自检之后看到 Clash 用户已设好' "$(st clash_config)" ok   # 这一项由后台自检写，设完后最多晚约 10 秒
 want '没有装拦截规则' "$(sudo pfctl -a com.apple/clash-killswitch -s rules 2>/dev/null | wc -l | tr -d ' ')" 0
 curl -4 -s -m 15 --noproxy '*' https://api.ipify.org >/dev/null; want '仍能上网' "$?" 0
 echo '--- 再跑一次'
