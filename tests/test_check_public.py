@@ -1,5 +1,6 @@
 """隐私扫描的自测。样例都是现拼的虚构内容，免得扫描把本文件也报出来。运行：python3 tests/test_check_public.py"""
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -10,6 +11,8 @@ SCRIPT = Path(__file__).resolve().parent.parent / "scripts/check_public.py"
 NOREPLY = "1+t@users.noreply.github.com"
 BAD = {
     "IPv4 地址": "出口是" + ".".join(["100", "64", "7", "9"]) + "，",
+    "IPv6 地址": "出口是" + ":".join(["2606", "4700", "", "1111"]) + "，",
+    "订阅地址": "https" + "://sub.example.com/api?token" + "=abcdef123456",
     "节点链接": "vless" + "://abc",
     "UUID": "-".join(["0" * 8, "1" * 4, "2" * 4, "3" * 4, "4" * 12]),
     "私钥": "-----BEGIN " + "RSA PRIVATE KEY-----",
@@ -50,11 +53,96 @@ class T(unittest.TestCase):
     def test_each_kind(self):
         for kind, text in BAD.items():
             with self.subTest(kind):
-                self.put(text)
+                self.put("中文" + text + "中文" if kind != "用户目录" else text)
                 rc, out = self.scan()
                 self.assertEqual(rc, 1)
                 self.assertIn(kind, out)
                 self.assertNotIn(text, out)
+
+    def test_near_misses(self):
+        self.put("2001:db8::1 ::1 12:30:45 std::map https://example.com/?token=x a@example.com. jakoes-wu /Users/you中文")
+        self.assertEqual(self.scan()[0], 0, self.scan()[1])
+        for text in ("a@example.com" + ".evil.org", "noreply@github.com" + ".evil.org", "jakoes-wu@" + "mail.test",
+                     "/Users/" + "jakoes-wu/x", "/Users/" + "张三/x", "/Users/" + "your/x"):
+            with self.subTest(text):
+                self.put(text)
+                self.assertEqual(self.scan()[0], 1)
+
+    def test_scans_staged_content(self):
+        self.put(BAD["UUID"])
+        (self.d / "a.txt").write_text("干净", "utf-8")
+        self.assertEqual(self.scan()[0], 1)
+
+    def test_annotated_tag(self):
+        self.put("干净")
+        self.git("commit", "-qm", "ok")
+        self.git("tag", "-am", "ok", "v1")
+        self.assertEqual(self.scan("--history", "v1")[0], 0)
+        self.git("tag", "-am", BAD["本地黑名单词"], "v2")
+        self.assertIn("标签", self.scan("--history", "v2")[1])
+        self.git("tag", "-am", "ok", "v3", email=BAD["邮箱"])
+        self.assertIn("邮箱", self.scan("--history", "v3")[1])
+        # 不给提交时，所有标签都要查到
+        out = self.scan("--history")[1]
+        self.assertIn("标签 v2", out)
+        self.assertIn("标签 v3", out)
+
+    def test_history_covers_other_branches(self):
+        self.put("干净")
+        self.git("commit", "-qm", "1")
+        self.git("checkout", "-qb", "side")
+        self.put(BAD["UUID"])
+        self.git("commit", "-qm", "2")
+        self.git("checkout", "-q", "-")
+        self.assertEqual(self.scan("--history", "HEAD")[0], 0)
+        self.assertEqual(self.scan("--history")[0], 1)
+
+    def test_merge_resolution(self):
+        self.put("干净")
+        self.git("commit", "-qm", "1")
+        self.git("checkout", "-qb", "side")
+        self.put("b", "b.txt")
+        self.git("commit", "-qm", "2")
+        self.git("checkout", "-q", "-")
+        self.git("merge", "-q", "--no-ff", "--no-commit", "side")
+        self.put(BAD["UUID"], "c.txt")
+        self.git("commit", "-qm", "merge")
+        self.git("rm", "-q", "c.txt")
+        self.git("commit", "-qm", "3")
+        self.assertEqual(self.scan()[0], 0)
+        self.assertEqual(self.scan("--history")[0], 1)
+
+    def test_history_of_given_commit(self):
+        self.put("干净")
+        self.git("commit", "-qm", "1")
+        self.put(BAD["UUID"])
+        self.git("commit", "-qm", "2")
+        self.assertEqual(self.scan("--history", "HEAD~1")[0], 0)
+        self.assertEqual(self.scan("--history", "HEAD")[0], 1)
+        self.assertEqual(self.scan("--history", "nosuch")[0], 2)
+
+    def test_hooks_block(self):
+        hooks = SCRIPT.parent.parent / ".githooks"
+        (self.d / "scripts").mkdir()
+        shutil.copy(str(SCRIPT), str(self.d / "scripts/check_public.py"))
+        remote = Path(self.t.name) / "remote.git"
+        self.git("init", "-q", "--bare", str(remote))
+        self.git("add", "-A")
+        self.git("commit", "-qm", "ok")
+        self.git("config", "core.hooksPath", str(hooks))
+
+        def run(*a, email=NOREPLY):
+            return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=" + email, *a],
+                                  cwd=self.d, env=self.env, capture_output=True).returncode
+        self.assertEqual(run("push", "-q", str(remote), "HEAD:refs/heads/x"), 0)
+        self.put(BAD["UUID"])
+        self.assertNotEqual(run("commit", "-qm", "bad"), 0)
+        self.put("干净")
+        self.assertNotEqual(run("commit", "-qm", "bad author", email=BAD["邮箱"]), 0)
+        self.assertEqual(run("commit", "-qm", "ok"), 0)
+        self.assertEqual(run("commit", "--allow-empty", "-qm", BAD["本地黑名单词"]), 0)
+        self.assertNotEqual(run("push", "-q", str(remote), "HEAD:refs/heads/x"), 0)
+        self.assertEqual(run("push", "-q", str(remote), ":refs/heads/x"), 0)
 
     def test_history_keeps_deleted(self):
         self.put(BAD["UUID"])
@@ -67,6 +155,8 @@ class T(unittest.TestCase):
     def test_message_and_author(self):
         self.put("干净")
         self.git("commit", "-qm", BAD["本地黑名单词"])
+        self.assertIn("提交说明", self.scan("--history")[1])
+        self.git("commit", "--amend", "-qm", "标题\n\ndiff --git a/x b/x\n- " + BAD["本地黑名单词"])
         self.assertIn("提交说明", self.scan("--history")[1])
         self.git("commit", "--amend", "-qm", "ok", "--reset-author", email=BAD["邮箱"])
         self.assertIn("作者", self.scan("--history")[1])
