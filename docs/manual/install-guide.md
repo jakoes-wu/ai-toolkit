@@ -85,6 +85,7 @@ bash install.sh --only clash --force-import     # 新电脑
 | `bash install.sh --claude work,personal` | 直接指定要建的 Claude 账号，Codex 用 `--codex` |
 | `bash install.sh --update-package` | 只把 `packages/` 里的 Clash 离线包更新到官方最新版 |
 | `bash install.sh --setup-completion` | 只开启本脚本的 Tab 补全 |
+| `bash install.sh --killswitch` | 只处理整机断网开关：安装、打开、打开查号码保护，逐项询问，默认都不做 |
 | `bash install.sh --yes` | 不提问，用默认答案；不登录，最后列出登录命令 |
 | `bash install.sh -h` | 全部选项 |
 
@@ -110,6 +111,7 @@ bash install.sh --only clash --force-import     # 新电脑
 - 测过（2026-12-27）：更新离线包，包括真实下载 2.6.0，以及下载中断、文件损坏、签名不对时保住原有离线包。
 - 测过（在现有电脑的临时目录里）：离线包、指定地址、GitHub 三种来源的安装，升级与不降级，配置导入、保留和强制覆盖，四个工具分开补装，重复运行。
 - 端到端测过（2026-12-26 起，GitHub 的空白机器，先清掉 Homebrew 和开发工具；macOS 15 是 2027-01-01 加的）：从空白状态一次装好四个工具，约 4 分钟；后台服务运行，首次启动后全机流量经过节点；重跑执行 0 步；关掉 TUN 后 claude、codex 被拦住，恢复后 claude 又能启动。那里的节点是测试机上的本地代理，系统密码框也事先免掉了。
+- 整机断网开关（2027-01-01）：在 GitHub 的 macOS 15、26 机器上真实安装；打开后上不了网、确认期间关掉终端窗口，都自动关回并恢复上网。在一台已装好的 macOS 27 电脑上手工打开断网开关和查号码保护，都能正常上网。
 - 没有测过：在密码框里输入开机密码、浏览器登录、在新电脑上用真实节点上网，这几步要在新电脑上确认。
 
 ## 手工步骤
@@ -501,7 +503,29 @@ multi-claude import ~/work-settings.tar.gz work
 
 ## 可选：整机断网开关
 
-打开后，Clash 一退出，整台电脑都上不了外网。建议先用几天，稳定后再装，步骤见[断网开关操作手册](https://github.com/jakoes-wu/agent-net-guard/blob/main/docs/manual/killswitch-operations.md)。
+打开后，Clash 一退出，整台电脑都上不了外网。重启电脑不会自动关闭它。建议先用几天，稳定后再装：
+
+```sh
+bash install.sh --killswitch
+```
+
+完整安装的最后也会问，直接回车就是不装。需要 agent-net-guard 0.4.2 以上，太旧时会问要不要升级。
+
+**先看节点能不能用**：断网开关只能按 IP 地址放行节点。订阅里只要有一个节点的地址不是公网 IPv4（例如是域名 `hk1.example.com`、内网地址或 IPv6），就用不了；Clash 直连名单（`route-exclude-address`）里有域名或网段也不行。脚本会先检查，用不了就说明原因，不再往下问。
+
+依次问三件事，默认都是“否”：
+
+1. **是否安装**：只安装，不打开。中间要输入开机密码，并核对断网时仍然放行的地址，没问题就输入 `yes`。
+2. **是否打开**：Clash 正常、能上网时才会问。打开后马上确认能不能上网，不通就自动关回。确认期间关掉窗口也会做完。
+3. **是否打开查号码保护**：断网开关打开后才会问。上网前要先查网址对应的地址（DNS），打开后这一步也只走 Clash。DNS 服务器默认用 1.1.1.1 和 8.8.8.8，可以改。
+
+中途停下的，重新运行会接着做。以后要关掉：
+
+```sh
+sudo /usr/local/libexec/clash-killswitch/killswitch-root off
+```
+
+上不了网时先运行这一条。手工安装、日常操作和卸载见[断网开关操作手册](https://github.com/jakoes-wu/agent-net-guard/blob/main/docs/manual/killswitch-operations.md)。
 
 ## 以后升级
 

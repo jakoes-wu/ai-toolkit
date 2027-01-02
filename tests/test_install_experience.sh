@@ -1,19 +1,19 @@
 #!/bin/bash
-# 测试下载、慢速提示、安装日志、命令行工具、三个工具与 Codex 的安装、权限探测、结尾清单、发布打包。
+# 测试下载、慢速提示、安装日志、命令行工具、三个工具与 Codex 的安装、权限探测、结尾清单、断网开关、发布打包。
 # 前置条件：Apple 芯片的 macOS，有系统自带的 expect。不联网、不用 sudo、不碰真实的 Clash：HOME 是临时目录，系统命令用替身。
 # 用法：bash tests/test_install_experience.sh          全部，各组同时跑，约半分钟
-#       bash tests/test_install_experience.sh 组名     只跑一组：download watch base log misc release
+#       bash tests/test_install_experience.sh 组名     只跑一组：download watch base log misc killswitch ksedge release
 set -uo pipefail
 
 usage() { sed -n '2,5p' "$0" | sed 's/^# \{0,1\}//'; }
-ROOT=$(cd "$(dirname "$0")/.." && pwd); GROUPS_ALL='download watch base log misc release'
+ROOT=$(cd "$(dirname "$0")/.." && pwd); GROUPS_ALL='download watch base log misc killswitch ksedge release'
 case "${1:-}" in
   -h|--help) usage; exit 0 ;;
   '') d=$(mktemp -d); pids=''; bad=0
       for g in $GROUPS_ALL; do /bin/bash "$0" "$g" > "$d/$g" 2>&1 & pids="$pids $g:$!"; done
       for x in $pids; do wait "${x#*:}" || bad=1; cat "$d/${x%%:*}"; done
       rm -rf "$d"; exit "$bad" ;;
-  download|watch|base|log|misc|release) ;;
+  download|watch|base|log|misc|killswitch|ksedge|release) ;;
   *) echo "不认识的参数：$1，用法见 -h" >&2; exit 2 ;;
 esac
 
@@ -40,11 +40,11 @@ clean() {
 # PTY=1 时带上假键盘和屏幕。加载各部分后运行一段代码；PRE 里可以改写函数。环境与 install.sh 一致：严格模式、退出时清理
 PRE=''
 part() {
-  OUT=$(env HOME="$H" PATH="$H/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin" ROOT="$ROOT" CLASH_APP_PATH="$T/c/apps/Clash Verge.app" PRE="$PRE" ${PTY:+/usr/bin/script -q /dev/null} /bin/bash -c '
-    set -Eeuo pipefail; DRY_RUN=0; ASSUME_YES='"${YES:-0}"'; CHECK_ONLY=0; UPDATE_PACKAGE=0; SETUP_COMPLETION=0; CLASH_URL=""; ONLY="${ONLY:-}"
+  OUT=$(env HOME="$H" PATH="$H/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin" ROOT="$ROOT" CLASH_APP_PATH="$T/c/apps/Clash Verge.app" PRE="$PRE" ${PTY:+/usr/bin/script -q /dev/null} ${SIG:+"$H/.local/bin/sigdef"} /bin/bash -c '
+    set -Eeuo pipefail; DRY_RUN=0; ASSUME_YES='"${YES:-0}"'; CHECK_ONLY=0; UPDATE_PACKAGE=0; SETUP_COMPLETION=0; KILLSWITCH='"${KS_ONLY:-0}"'; CLASH_URL=""; ONLY="${ONLY:-}"
     PKG_DIR="$HOME/packages"; LOCAL_BIN="$HOME/.local/bin"; GUARD_ON=0; PENDING=""; ZSHRC="$HOME/.zshrc"; GUARD_DIR="$HOME/guard"
-    . "$ROOT/lib/common.sh"; . "$ROOT/lib/download.sh"; . "$ROOT/platforms/macos-arm64.sh"; . "$ROOT/lib/tools.sh"
-    trap "download_cleanup; platform_cleanup" EXIT; eval "$PRE"
+    . "$ROOT/lib/common.sh"; . "$ROOT/lib/download.sh"; . "$ROOT/platforms/macos-arm64.sh"; . "$ROOT/lib/tools.sh"; . "$ROOT/lib/killswitch.sh"
+    trap "download_cleanup; platform_cleanup; killswitch_cleanup" EXIT; eval "$PRE"
     '"$1" </dev/null 2>&1); RC=$?
 }
 
@@ -261,7 +261,7 @@ logenv; tty_run '--only clash' 'expect eof'; has '终端里退出码不变' 'rc=
 # 一直走到结尾：不装 Clash，不建账号
 logenv; admin; PW=s3cret-pw
 # 这个替身像 sudo 那样不回显地问密码，并报出它看到的内部变量
-stub agent-net-guard-setup 'read -rs -p "测试密码:" p < /dev/tty; echo "收到 ${#p} 个字，标记=${AI_TOOLKIT_LOG-未设置}"'
+stub agent-net-guard-setup '[ "$1" != --version ] || { echo x 0.4.1; exit; }; read -rs -p "测试密码:" p < /dev/tty; echo "收到 ${#p} 个字，标记=${AI_TOOLKIT_LOG-未设置}"'
 ask='while 1 { expect -re {\[Y/n\]} { send "n\r" } -re {\[y/N\]} { send "n\r" } -re {直接回车跳过：} { send "\r" } -re {测试密码:} { sleep 0.3; send "'"$PW"'\r" } eof { break } timeout { puts HANG; close; break } }'
 tty_run '' "$ask"; hasnt '终端里提问能回答' HANG; has '答“否”生效' '已选择不安装 Clash'; has '走到结尾' '运行结束'; has '列出没装的' 'bash install.sh --only clash（Clash 这次选了不装，或按默认没有装）'
 hasnt '没有用到本机的命令' "$HOME/.local/"; has '子命令看不到内部变量，密码收到了' '收到 9 个字，标记=未设置'
@@ -294,7 +294,7 @@ broken; run --check --only multi-codex; want '只检查时报不通过' "$RC" 1;
 broken; run --dry-run --only multi-codex; want '预览不会中途报错' "$RC" 0; hasnt '没有误报' '[失败]'; has '预览会重装' '将执行：安装 multi-codex'
 
 # 结尾清单
-DONE='agent-net-guard() { :; }; multi-claude() { :; }; multi-codex() { :; }; clash_installed() { return 0; }; has_profile() { return 0; }; real_cmd() { echo /x; }; GUARD_ON=1; KILLSWITCH_BIN=/bin/sh'
+DONE='agent-net-guard() { :; }; multi-claude() { :; }; multi-codex() { :; }; clash_installed() { return 0; }; has_profile() { return 0; }; real_cmd() { echo /x; }; GUARD_ON=1; KILLSWITCH_BIN=/bin/sh; ks_get() { case "$1" in intent) echo on ;; dns_guard.enabled) echo true ;; esac; }'
 fresh; PRE="$DONE; accounts() { echo 'work 1'; }"; part finish; want '都做完' "$RC" 0; has '没有遗留' '没有遗留事项'; hasnt '不提断网开关' '整机断网开关'
 PRE="$DONE; accounts() { :; }"; part finish; has '没建账号' 'multi-claude add 名称'; has '没建账号（Codex）' 'multi-codex add 名称'
 PRE="$DONE; accounts() { echo 'work 0'; }; PENDING='  multi-claude login work
@@ -318,6 +318,170 @@ YES=1 part install_app; want '--yes 不算同意' "$RC $(ls -A "$T/c/apps")" '1 
 mark 1 'ask_no() { return 0; }'; part install_app; want '同意后去掉标记' "$RC $(flag)" '0 无'
 mark 1 'ask_no() { return 0; }'; stub xattr '[ "$1" != -dr ] && exec /usr/bin/xattr "$@"; exit 1'; part install_app; want '标记去不掉时停下，不留拷贝' "$RC $(ls -A "$T/c/apps")" '1 '
 mark 1 'ask_no() { return 0; }'; touch "$S/nospctl"; part install_app; want '没通过公证时直接停' "$RC $(ls -A "$T/c/apps")" '1 '; has '说明原因' '没有通过系统的公证核对'
+;;
+killswitch|ksedge)
+# 假的断网开关：程序、安装脚本、状态文件都在临时目录，sudo 换成直接运行。$S/ans 每行是一次“默认否”提问的回答，用完后都答否
+ks_env() {
+  fresh; K="$H/ks"; mkdir -p "$K/pkg" "$K/data" "$K/state"; echo x > "$K/data/clash-verge.yaml"; : > "$S/ans"; echo 0.4.2 > "$S/ver"
+  cat > "$K/pkg/killswitch-root" <<'KS'
+#!/bin/bash
+[ "$1" = selfcheck ] || echo "$*" >> "$S/ks"; K="$HOME/ks"
+get() { cat "$S/st.$1" 2>/dev/null || echo "$2"; }
+save() { printf '{"intent":"%s","result":"%s","clash_config":"%s","allow":[%s],"dns_guard":{"enabled":%s},"checked_at":%s}' "$(get intent off)" "$(get result ok)" "$(get conf missing)" "$(get allow '')" "$(get dns false)" "$(date +%s)" > "$K/status"; }
+case "$*" in
+  selfcheck) ;;
+  'config set-lang '*) ;;
+  'config set-clash-user '*) echo ok > "$S/st.conf" ;;
+  reload) [ ! -e "$S/noyes" ] || { echo 已取消; exit 1; }; echo '{"ip":"192.0.2.1"}' > "$S/st.allow"; echo x > "$K/state/allow.json" ;;
+  on) [ ! -e "$S/onfail" ] || { echo 开不了 >&2; exit 1; }; echo on > "$S/st.intent" ;;
+  off) n=$(get offfail 0); if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$S/st.offfail"; exit 1; fi; echo off > "$S/st.intent" ;;
+  'config dns-guard on '*) [ ! -e "$S/dnsfail" ] || exit 1; echo true > "$S/st.dns" ;;
+  'config dns-guard off') [ ! -e "$S/dnsstuck" ] || exit 1; echo false > "$S/st.dns" ;;
+  *) exit 2 ;;
+esac
+save
+KS
+  echo '<plist/>' > "$K/pkg/io.github.jakoes-wu.clash-killswitch.plist"
+  cat > "$K/pkg/install-root.sh" <<'KS'
+[ ! -e "$S/insthalf" ] || half=1; echo 安装 >> "$S/ks"; d="$HOME/ks/lib/clash-killswitch"; mkdir -p "$d"
+cat "$HOME/ks/stg/killswitch-root" > "$d/killswitch-root"; chmod 755 "$d/killswitch-root"
+cat "$HOME/ks/stg/io.github.jakoes-wu.clash-killswitch.plist" > "$HOME/ks/plist"; [ -z "${half:-}" ] || exit 5; rm -rf "$HOME/ks/stg"; "$d/killswitch-root" selfcheck
+KS
+  stub agent-net-guard-setup 'case "$1" in --version) echo "agent-net-guard-setup $(cat "$S/ver")" ;;
+  killswitch-files) for f in killswitch-root io.github.jakoes-wu.clash-killswitch.plist install-root.sh; do cp "$HOME/ks/pkg/$f" "$3/$f"; echo "  $(shasum -a 256 "$3/$f" | cut -d" " -f1)  $3/$f"; done; echo; echo "  SRC=$3"; if [ -e "$S/tamper" ]; then echo 坏 >> "$3/killswitch-root"; fi ;;
+  install-shim) echo "$*" >> "$S/shim" ;; esac'
+  # 确认能上网用的 curl；$S/neterr 在时不通
+  stub sigdef 'exec /usr/bin/perl -e '"'"'$SIG{INT} = $SIG{QUIT} = "DEFAULT"; exec @ARGV'"'"' "$@"'   # 后台跑的测试会忽略 Control+C，要还原
+  stub kcurl 'echo "$*" >> "$S/net"; [ ! -e "$S/slow" ] || sleep 2
+    if [ -s "$S/sig" ]; then up=$(ps -o ppid= -p "$PPID"); kill -"$(cat "$S/sig")" "$PPID" $up; fi; [ ! -e "$S/neterr" ]'
+  PRE='KILLSWITCH_BIN="$HOME/ks/lib/clash-killswitch/killswitch-root"; KS_LIBEXEC="$HOME/ks/lib"; KS_STG="$HOME/ks/stg"; KS_PLIST="$HOME/ks/plist"; KS_STATUS="$HOME/ks/status"
+    KS_CLT_PY=/bin/sh; KS_SLEEP=0.02; DATA="$HOME/ks/data"
+    KS_ROOT_SCRIPT=$(printf "%s" "$KS_ROOT_SCRIPT" | sed -e "s|^KS=.*|KS=$KILLSWITCH_BIN|" -e "s|^ALLOW=.*|ALLOW=$HOME/ks/state/allow.json|" -e "s|/usr/bin/curl|$HOME/.local/bin/kcurl|" -e "s|/bin/sleep 2|:|")
+    as_root() { if [ "$1" = -v ]; then [ ! -e "$S/nopw" ]; else "$@"; fi; }
+    clash_ready() { CLASH_REASON="Clash 没有运行"; [ ! -e "$S/noclash" ]; }; exit_ip() { [ -e "$S/noip" ] || echo 192.0.2.9; }
+    ask_no() { local a; a=$(head -1 "$S/ans"); sed -i "" 1d "$S/ans"; echo "问：$1 → ${a:-n}"; [ "${a:-n}" = y ]; }; ks_can_ask() { [ ! -e "$S/nokey" ]; }
+    read() { [ ! -e "$S/eof" ] || return 1; builtin read "$@" || eval "$2="; }'   # 没有键盘，当作直接回车
+}
+answers() { printf '%s\n' "$@" > "$S/ans"; }
+ks() { : > "$S/ks"; KS_ONLY=1 part 'setup_killswitch; ks_finish'; }
+did() { tr '\n' '|' < "$S/ks"; }
+st() { plutil -extract "$1" raw -o - "$K/status" 2>/dev/null || echo 无; }
+ME=$(id -un); SETUP="config set-lang zh|config set-clash-user $ME|reload|"
+installed() { ks_env; answers y n; ks; }   # 已装好、设置完、没有打开
+
+if [ "$1" = killswitch ]; then
+ks_env; ks; want '都按默认：不装' "$RC $(did)" '0 '; has '说明后果' '整台电脑都上不了外网'
+ks_env; answers y n; ks; want '只装不开' "$RC $(did) $(st intent)" "0 安装|$SETUP off"; hasnt '没打开就不问查号码保护' '是否打开查号码保护'
+want '临时目录和暂存目录都清掉' "$(ls -d "$K/stg" 2>/dev/null | wc -l | tr -d ' ')" 0
+answers y y; ks; want '重跑：跳过安装，两个都开' "$RC $(did) $(st intent) $(st dns_guard.enabled)" '0 on|config dns-guard on 1.1.1.1 8.8.8.8| on true'; has '提前给出关闭命令' "killswitch-root off"
+ks; want '都做完后重跑什么也不做' "$RC $(did)$(count '^问：')" '0 0'
+want '确认上网时不走代理、不读用户的 curl 设置' "$(grep -vc -- '^-q .*--noproxy \*' "$S/net")" 0
+ks_env; mkdir "$K/tmp"; PRE="$PRE; mktemp() { echo x >> \"\$S/mk\"; /usr/bin/mktemp -d \"\$HOME/ks/tmp/t.XXXXXX\"; }"; answers y y y; ks; want '一次全部打开' "$RC $(st intent) $(st dns_guard.enabled)" '0 on true'
+want '导出两次，临时目录都清掉' "$(wc -l < "$S/mk" | tr -d ' ') $(ls -A "$K/tmp" | wc -l | tr -d ' ')" '2 0'
+
+# 节点地址断网开关认不了：不问、不装。真正的解析规则在 agent-net-guard 里，这里换成一份最小的，端到端测试用真的
+ks_env; cat > "$K/pkg/killswitch-root" <<'KS'
+LANG = "en"
+class KillswitchError(Exception):
+    def text(self): return self.args[0] if LANG == "zh" else "not zh"
+def parse_clash_yaml(text): return text.split(), [], "utun1024"
+def validate_clash(servers, excludes, device):
+    for s in servers:
+        if not s.strip("'").startswith("192.0.2."): raise KillswitchError("直连名单里有网段\x1b[31m")
+    return servers, excludes
+def merge_allow(nodes, excludes, extra):
+    if len(nodes) > 2: raise KillswitchError("超过上限")
+KS
+PRE="$PRE; KS_CLT_PY=/usr/bin/python3"
+nodes() { echo "$1" > "$K/data/clash-verge.yaml"; answers n; ks; }
+nodes "192.0.2.1 hk.example.com 'jp.example.com'"; want '节点是域名：不问不装' "$RC $(did)$(count '^问：')" '1 0'; has '节点是域名：说明' '有 3 个节点，其中 2 个的地址是域名'
+nodes '127.0.0.1/32'; want '别的原因：不问不装' "$RC $(did)$(count '^问：')" '1 0'; has '别的原因：用断网开关给的说法，去掉控制字符' '用不了断网开关：直连名单里有网段 [31m。改好 Clash 配置'; hasnt '别的原因：不让人换订阅' '订阅'
+nodes '192.0.2.1 192.0.2.2 192.0.2.3'; has '地址太多：先说明' '用不了断网开关：超过上限'
+nodes "192.0.2.1 '192.0.2.2'"; has '节点都是 IP：照常问' '问：是否安装整机断网开关'
+LC_ALL=C nodes '127.0.0.1'; has '终端不是中文环境也能说明' '直连名单里有网段'
+echo 'raise SystemExit(3)' > "$K/pkg/killswitch-root"; nodes hk.example.com; has '查不出来时照常问' '问：是否安装整机断网开关'
+echo 'class KillswitchError(Exception): pass
+def parse_clash_yaml(text): raise KillswitchError(text)' > "$K/pkg/killswitch-root"; nodes 127.0.0.1; has '拿不到原因时照常问' '问：是否安装整机断网开关'
+PRE="$PRE; ks_node_problem() { echo '其它 原因'; }"; answers n; part 'setup_killswitch; ks_optional; echo "没做成 $KS_FAILED"'
+want '完整安装时只说明，结尾不再建议去装' "$RC $(count '^问：')$(count '暂不处理断网开关')$(count '可选，没有安装')$(count '没做成 0')" '0 0101'
+
+installed; answers y; touch "$S/neterr"; ks; want '打开后不通：自动关回' "$RC $(did) $(st intent)" '1 on|off| off'; has '不通：说明' '打开后上不了网，已关回'; hasnt '不通：不接着问' '是否打开查号码保护'
+installed; answers y; touch "$S/neterr"; echo 1 > "$S/st.offfail"; ks; want '第一次关回失败，第二次成功' "$RC $(did) $(st intent)" '1 on|off|off| off'; has '最终关回' '已关回'
+installed; answers y; touch "$S/neterr"; echo 2 > "$S/st.offfail"; ks; want '两次都关不回' "$RC $(st intent)" '1 on'; has '醒目提示' '[不通过] 断网开关可能仍开着'; has '清单里给关闭命令' 'killswitch-root off（断网开关可能仍开着）'
+installed; answers y; touch "$S/onfail"; ks; want '打不开' "$RC $(did) $(st intent)" '1 on|off| off'; has '打不开：说明' '断网开关打不开，已关回'
+installed; answers y y; : > "$S/net"; stub kcurl 'echo x >> "$S/net"; [ "$(wc -l < "$S/net")" -le 3 ]'; ks; want '查号码保护不通：只关它，断网开关不动' "$RC $(st intent) $(st dns_guard.enabled)" '1 on false'
+installed; answers y; rm "$K/state/allow.json"; ks; want '没有放行名单时不打开' "$RC $(did)" '1 '; has '没有名单：说明' '还没有放行名单'
+installed; answers y; touch "$S/nopw"; ks; want '密码没通过时不打开' "$RC $(did)" '1 '
+installed; answers y; echo broken > "$S/st.result"; ks; want '打开后自检不正常时提醒' "$RC $(st intent)" '1 on'; has '自检不正常：说明' '自检不正常'
+ks; want '重跑时自检仍不正常，不能说做完了' "$RC $(did)$(count '^问：')" '1 0'; hasnt '自检不正常：不说处理完毕' '处理完毕'
+for s in INT QUIT; do
+  installed; answers y; touch "$S/neterr"; echo 2 > "$S/st.offfail"; echo "$s" > "$S/sig"; SIG=1 ks
+  want "确认期间按键中断（${s}）：说清没关回再退出" "$RC $(did) $(count '\[不通过\] 断网开关可能仍开着')" '130 on|off|off| 1'
+done
+installed; answers y y; touch "$S/dnsfail"; ks; want '查号码保护打不开' "$RC $(st intent) $(st dns_guard.enabled)" '1 on false'; has '打不开：只说查号码保护' '查号码保护打不开，已关回'
+installed; answers y y; touch "$S/dnsfail" "$S/dnsstuck"; ks; want '查号码保护关不回' "$RC" 1; has '关不回：给对应的关闭命令' 'config dns-guard off（查号码保护可能仍开着）'
+installed; answers y y; touch "$S/eof"; ks; want '填地址时取消就不打开' "$RC $(did)" '0 on|'
+installed; answers y n; ks; touch "$S/noip"; answers y; ks; want '开着但上不了网：给关闭命令' "$RC $(did)$(count '急着上网可以先关掉：sudo')" '1 2'
+
+# root 进程被强制结束：看下一轮自检后的状态；$K/status 由后台的假自检刷新
+killed() { PRE="$PRE
+    KS_ROOT_SCRIPT='$1; kill -9 \$\$'; KS_SLEEP=0.1; (for _ in 1 2 3 4 5 6; do sleep 0.5; \"\$KILLSWITCH_BIN\" selfcheck; done) >/dev/null 2>&1 &"; }
+installed; answers y; killed ':'; ks; want '被强制结束、没有打开' "$RC $(count '不通过')" '1 0'; has '被结束：说明' '没有打开（中途被结束'
+# 开关已经打开，但状态文件还是打开之前写的：不能据此说“没有打开”
+installed; answers y; killed "echo on > \"$S/st.intent\""; ks; want '被强制结束、已经打开' "$RC $(st intent)" '1 on'; has '被结束：提示可能开着' '断网开关可能仍开着'
+
+# 确认上网期间，外面收到结束信号和关窗口信号：root 进程照样做完并关回
+installed; answers y; touch "$S/neterr" "$S/slow"; : > "$S/ks"; : > "$S/net"
+env HOME="$H" S="$S" /bin/bash -c "$(KS_ONLY=1 part 'printf "%s" "$KS_ROOT_SCRIPT"'; printf '%s' "$OUT")" ks on > /dev/null 2>&1 & p=$!
+for _ in $(seq 100); do if [ -s "$S/net" ]; then break; fi; sleep 0.1; done
+for s in HUP INT QUIT TERM TSTP; do kill -"$s" "$p"; done; wait "$p"; want '打开期间收到结束信号仍会关回' "$? $(did) $(st intent)" '11 on|off| off'
+
+else
+ks_env; answers y; touch "$S/tamper"; ks; want '校验值对不上：不安装，暂存目录删掉' "$RC $(did) $(ls -d "$K/stg" 2>/dev/null)" '1  '; has '校验值不符：说明' 'killswitch-root 的校验值对不上'
+ks_env; answers y; touch "$S/noyes"; ks; want '名单没输 yes' "$RC $(st intent)" '1 off'; has '没输 yes：记进清单' '还没有生成放行名单'
+P="$PRE"; PRE="$PRE; ks_node_problem() { echo '域名 1 1'; }"; rm "$S/noyes"; answers y; ks; want '没设置完、节点又用不了：不接着问' "$RC $(did)$(count '^问：')" '1 0'; PRE="$P"
+answers y n; ks; want '重跑接着做' "$RC $(did) $(st allow)" '0 reload| 1'
+ks_env; answers y; touch "$S/noyes"; ks; touch "$S/nokey"; ks; want '没有键盘时不做设置' "$RC $(did)" '1 '
+installed; echo '# 新版' >> "$K/pkg/killswitch-root"; ks; want '程序不同、没同意更新' "$RC $(did)" '0 '; has '问更新' '是否更新'
+answers y n; ks; want '更新：不重做设置' "$RC $(did)" '0 安装|'
+installed; echo invalid > "$S/st.conf"; HOME="$H" "$K/lib/clash-killswitch/killswitch-root" selfcheck; ks; want '设置文件有问题时停下' "$RC $(did)" '1 '; has '设置有问题：说明' '设置文件有问题'
+installed; rm "$K/status"; ks; want '后台自检没在运行、没同意重装' "$RC $(did)" '1 '; has '没在运行：说明' '后台自检没有在运行'
+answers y n; ks; want '同意后重装' "$RC $(did)" '0 安装|'
+ks_env; touch "$S/insthalf"; answers y; ks; want '安装中途失败' "$RC $(did)" '1 安装|'; rm "$S/insthalf"; answers y y n; ks; want '中途失败后重跑能装好' "$RC $(did) $(st allow)" "0 安装|$SETUP 1"
+installed; echo '# 新版' >> "$K/pkg/killswitch-root"; touch "$S/insthalf"; answers y; ks; rm "$S/insthalf"; answers y n; ks; want '更新中途失败后马上重跑会重装' "$RC $(did)" '0 安装|'
+installed; touch "$S/noclash"; answers y; ks; want 'Clash 不正常时不问打开' "$RC $(did)$(count '^问：')" '1 0'; has '说明原因' 'Clash 没有运行'
+installed; touch "$S/noip"; answers y; ks; want '本来就上不了网时不问打开' "$RC $(did)$(count '^问：')" '1 0'
+
+# agent-net-guard 太旧
+ks_env; echo 0.4.1 > "$S/ver"; answers y y; ks; want '不是本脚本装的：不替用户升级' "$RC $(did)" '1 '; has '太旧：说明' '请先用原来的方式升级'
+old() { ks_env; echo 0.4.1 > "$S/ver"; e="$H/.local/share/ai-toolkit/envs/agent-net-guard/bin"; mkdir -p "$e"; mv "$H/.local/bin/agent-net-guard-setup" "$e/"; ln -s "$e/agent-net-guard-setup" "$H/.local/bin/"
+  printf '#!/bin/bash\ncase "$*" in *install\\ -U*) echo %s > "$S/ver" ;; esac\n' "$1" > "$e/python3"; chmod +x "$e/python3"; mkdir -p "$H/guard"; printf '#!/bin/bash\n' > "$H/guard/claude"; chmod +x "$H/guard/claude"; }
+old 0.4.2; answers y n; ks; want '没同意升级' "$RC $(did)$(cat "$S/ver")" '0 0.4.1'
+old 0.4.2; answers y y n; ks; want '升级后接着装，并更新守护文件' "$RC $(st intent) $(cat "$S/shim")" "0 off install-shim --dir $H/guard"
+old 0.4.1; answers y y; ks; want '升级后仍太旧时停下' "$RC $(did)" '1 '; has '仍太旧：说明' '升级后仍低于 0.4.2'
+
+# 条件不满足：单独运行时停下，完整安装时只说明、不列进没做的事
+ks_env; rm "$H/.local/bin/agent-net-guard-setup"; ks; want '没装 agent-net-guard' "$RC" 3; part 'setup_killswitch; echo "剩：$KS_LEFT"'; want '完整安装时跳过' "$RC $(count '^剩：$')" '0 1'
+ks_env; rm "$K/data/clash-verge.yaml"; ks; want 'Clash 没运行过' "$RC" 1; part 'setup_killswitch; echo "剩：$KS_LEFT"'; want 'Clash 没运行过，完整安装时跳过' "$RC $(count '^剩：$')" '0 1'
+ks_env; PRE="$PRE; KS_CLT_PY=/none"; ks; want '没有命令行工具' "$RC" 1
+
+# 真实的提问函数：--yes、预览、没有键盘都不装不开
+real="$(sed -n '/^ask_no()/,/^}/p' "$ROOT/lib/common.sh")"
+ks_env; PRE="$PRE
+$real"; ks; want '没有键盘时不装' "$RC $(did)" '0 '; YES=1 ks; want '--yes 不装' "$RC $(did)" '0 '; PTY=1 YES=1 ks; want '有键盘时 --yes 也不装' "$RC $(did)" '0 '
+installed; PRE="$PRE
+$real; DRY_RUN=1"; ks; want '预览不改动' "$RC $(did)" '0 '; has '预览：结尾' '没有改动电脑'
+
+for a in '1.1.1.1 1' '1.1.1.1,8.8.8.8 1' '256.1.1.1 0' '1.1.1 0' 'dns.example.com 0' '::1 0' '1.1.1.1;ls 0'; do part "if ks_valid_dns '${a% *}'; then echo 1; else echo 0; fi"; want "查号台地址 ${a% *}" "$OUT" "${a##* }"; done
+
+# 结尾清单与参数
+ks_env; part ks_optional; has '清单：没有安装' '可选，没有安装'; installed; part ks_optional; has '清单：没有打开' '可选，没有打开'; answers y; ks; part ks_optional; has '清单：查号码保护' '查号码保护，只在'
+logenv; for a in --check --force-import --update-package --setup-completion '--only clash' '--claude a' '--codex a' '--lang zh' '--clash-url https://e.com/a.dmg'; do
+  # shellcheck disable=SC2086  # 选项和值要拆成两个参数
+  run --killswitch $a; r=$RC; run $a --killswitch; want "不能和 ${a%% *} 同用" "$r $RC" '2 2'; done
+logenv; admin; rm "$H/.local/bin/agent-net-guard-setup"; run --killswitch; want '真实入口：只处理断网开关' "$RC $(count '==>')" '3 2'
+logenv; admin; run --only agent-net-guard; hasnt '用 --only 时不问断网开关' '整机断网开关'
+fi
 ;;
 release)
 # 在临时仓库里打包；“远端”也是本机目录，查官方信息、挂载、签名都用替身

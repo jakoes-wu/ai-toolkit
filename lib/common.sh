@@ -19,7 +19,8 @@ on_err() {
   exit 1
 }
 trap on_err ERR
-trap 'printf "\n"; say "[中断] 停在[${STEP}]。重新运行本脚本即可接着做。" >&2; exit 130' INT
+on_int() { printf '\n'; say "[中断] 停在[${STEP}]。重新运行本脚本即可接着做。" >&2; exit 130; }
+trap on_int INT
 
 # 需要执行时返回 0；预览模式只打印，返回 1。
 todo() {

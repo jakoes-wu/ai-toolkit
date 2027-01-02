@@ -82,6 +82,7 @@ repository. The export tool refuses to write inside a git repository.
 | `--force-import` | Replace the current Clash settings, after backing them up |
 | `--update-package` | Only download the latest official Clash Verge package into `packages/` for offline installs; the installed Clash is left alone |
 | `--setup-completion` | Only turn on Tab completion for this script in zsh. Open a new terminal, type `bash install.sh --` and press Tab |
+| `--killswitch` | Only handle the system-wide killswitch: install it, turn it on, turn on DNS protection. Asks about each one; the default is no |
 | `--claude LIST`, `--codex LIST` | Accounts to create |
 | `--lang zh\|en` | Message language of agent-net-guard and multi-claude; asked if omitted, Chinese by default |
 | `--platform NAME` | Reserved for other systems; only `macos-arm64` exists |
@@ -94,11 +95,20 @@ Exit codes: 0 done, 1 a step or check failed, 2 bad option or unsupported system
 If Clash is not working, agent-net-guard is installed but not turned on, and multi-claude and multi-codex are not
 installed unless you say yes.
 
+**System-wide killswitch (optional)**: once it is on, the whole Mac loses internet access whenever Clash quits. A full
+install asks about it at the end; pressing Return, or using `--yes`, means no. After turning it on, the script checks
+that you can still get online and turns it off again if you cannot. To add it later, run `bash install.sh --killswitch`.
+It can only allow Clash nodes by public IPv4 address. If any node in your subscription uses a domain name, the killswitch cannot
+be used; the script checks this first and tells you.
+
 ## What has been tested
 
 - On GitHub-hosted macOS 15 and 26 machines, after removing Homebrew and the developer tools: a full install, a second run
   that changed nothing, and `claude` and `codex` being blocked when Clash's TUN was off. It used a made-up Clash
   configuration, and the system password dialog was disabled there.
+- Killswitch: installed for real on the same machines. It turned itself off again both when the Mac could not get online
+  and when the terminal window was closed during the check. Turning it on and staying online was tested by hand on one Mac
+  with macOS 27.
 - Not tested on macOS 13 and 14.
 - Not tested automatically: typing the password into the dialog, signing in through the browser.
 - Not supported: Intel Macs, Linux, Windows.

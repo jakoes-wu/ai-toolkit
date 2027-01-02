@@ -373,9 +373,6 @@ setup_codex() {
   setup_login multi-codex Codex
 }
 
-KILLSWITCH_BIN=/usr/local/libexec/clash-killswitch/killswitch-root
-KILLSWITCH_DOC=https://github.com/jakoes-wu/agent-net-guard/blob/main/docs/manual/killswitch-operations.md
-
 # 没做完的事，每行一条“命令（说明）”。只列本次处理范围内的
 todo_list() {
   local i cmd why
@@ -399,6 +396,7 @@ todo_list() {
   done
   # 登录命令由 setup_login 记下，已带缩进和换行
   if [ -n "$PENDING" ]; then printf '%s' "$PENDING" | sed 's/$/（还没登录）/'; fi
+  printf '%s' "$KS_LEFT"
 }
 
 finish() {
@@ -421,9 +419,7 @@ finish() {
   else
     say '没有遗留事项。'
   fi
-  if [ -z "$ONLY" ] && [ ! -e "$KILLSWITCH_BIN" ]; then
-    printf '可选，没有安装（不影响使用）：\n  整机断网开关，Clash 一退出就整台电脑断外网。说明见 %s\n' "$KILLSWITCH_DOC"
-  fi
+  if [ -z "$ONLY" ]; then ks_optional; fi
   if [ "$PATH_READY" = 1 ]; then echo '请新开一个终端窗口再使用，当前窗口的设置还是旧的。'; fi
   if [ "$N_BAD" -gt 0 ]; then say "有 ${N_BAD} 项检查没有通过，按上面 [不通过] 的提示处理后重新运行。"; exit 1; fi
 }
