@@ -376,8 +376,8 @@ want '临时目录和暂存目录都清掉' "$(ls -d "$K/stg" 2>/dev/null | wc -
 answers y y; ks; want '重跑：跳过安装，两个都开' "$RC $(did) $(st intent) $(st dns_guard.enabled)" '0 on|config dns-guard on 1.1.1.1 8.8.8.8| on true'; has '提前给出关闭命令' "killswitch-root off"
 ks; want '都做完后重跑什么也不做' "$RC $(did)$(count '^问：')" '0 0'
 want '确认上网时不走代理、不读用户的 curl 设置' "$(grep -vc -- '^-q .*--noproxy \*' "$S/net")" 0
-ks_env; mkdir "$K/tmp"; answers y y y; TMPDIR="$K/tmp" ks; want '一次全部打开' "$RC $(st intent) $(st dns_guard.enabled)" '0 on true'
-want '导出两次，临时目录都清掉' "$(ls -A "$K/tmp" | wc -l | tr -d ' ')" 0
+ks_env; mkdir "$K/tmp"; PRE="$PRE; mktemp() { echo x >> \"\$S/mk\"; /usr/bin/mktemp -d \"\$HOME/ks/tmp/t.XXXXXX\"; }"; answers y y y; ks; want '一次全部打开' "$RC $(st intent) $(st dns_guard.enabled)" '0 on true'
+want '导出两次，临时目录都清掉' "$(wc -l < "$S/mk" | tr -d ' ') $(ls -A "$K/tmp" | wc -l | tr -d ' ')" '2 0'
 
 # 节点地址断网开关认不了：不问、不装。真正的解析规则在 agent-net-guard 里，这里换成一份最小的，端到端测试用真的
 ks_env; cat > "$K/pkg/killswitch-root" <<'KS'
