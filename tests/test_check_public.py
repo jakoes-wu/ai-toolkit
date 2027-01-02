@@ -68,6 +68,48 @@ class T(unittest.TestCase):
                 self.put(text)
                 self.assertEqual(self.scan()[0], 1)
 
+    def test_other_spellings(self):
+        ip6 = ":".join(["2606", "4700", "", "1111"])
+        full = ":".join(["2606", "4700", "1", "2", "3", "4", "5", "6"])
+        enc = "https%3A%2F%2F" + "s.test"
+        cases = {
+            "邮箱": ["张三@" + "mail.test", "jos\u00e9@" + "mail.test", "zhang@" + "公司.cn"],
+            "节点链接": ["trojan" + "://密码@h"],
+            "IPv6 地址": ["ping " + ip6 + ": timeout", "IPv6:" + ip6, "addr:" + ip6 + ",", full + ":443", full,
+                        "ip_" + ip6, "\\n" + ip6, "[" + ip6 + "]:443", ip6 + "/64", ip6 + ".", ip6 + "%en0"],
+            "订阅地址": [
+                "https://h.test/sub?target=clash&url=" + enc + "%2Fapi%3Ftoken" + "%3Dabcdef123456",
+                "clash://install-config?url=" + enc + "%2Fsub" + "%2Fabcdef123456",
+                "https://s.test/link" + "/abcdef1234567890?mu=2", "https://s.test/a?access_token" + "=abcdef123456",
+                "https://s.test/a?x=1&amp;token" + "=abcdef123456", "https://s.test/a?token" + "=ab.cdefghijk"],
+        }
+        for kind, texts in cases.items():
+            for text in texts:
+                with self.subTest(text):
+                    self.put(text)
+                    self.assertIn(kind, self.scan()[1])
+        # 这些不是公网地址，不能误拦
+        self.put("fe80::" + full[:14] + " ::" + ip6[:9] + " 2027:01:02 2001:db8::1: x")
+        self.assertEqual(self.scan()[0], 0, self.scan()[1])
+
+    def test_history_odd_line_breaks(self):
+        for sep in "\r", "\f", "\u2028":
+            with self.subTest(repr(sep)):
+                self.put("x" + sep + "- " + BAD["UUID"])
+                self.git("commit", "-qm", "1")
+                self.assertEqual(self.scan("--history", "HEAD")[0], 1)
+                self.git("update-ref", "-d", "HEAD")
+
+    def test_history_ignores_git_config(self):
+        self.put(BAD["UUID"])
+        self.put("干净", "secret-node中文.txt")
+        self.git("commit", "-qm", "1")
+        for k, v in ("color.ui", "always"), ("log.showRoot", "false"), ("log.diffMerges", "off"):
+            self.git("config", k, v)
+        out = self.scan("--history")[1]
+        self.assertIn("UUID", out)
+        self.assertIn("本地黑名单词", out)
+
     def test_scans_staged_content(self):
         self.put(BAD["UUID"])
         (self.d / "a.txt").write_text("干净", "utf-8")
@@ -84,8 +126,12 @@ class T(unittest.TestCase):
         self.assertIn("邮箱", self.scan("--history", "v3")[1])
         # 不给提交时，所有标签都要查到
         out = self.scan("--history")[1]
-        self.assertIn("标签 v2", out)
-        self.assertIn("标签 v3", out)
+        self.assertRegex(out, "标签 .*本地黑名单词")
+        self.assertRegex(out, "标签 .*邮箱")
+        self.git("tag", BAD["本地黑名单词"])
+        out = self.scan("--history")[1]
+        self.assertIn("分支或标签名", out)
+        self.assertNotIn(BAD["本地黑名单词"], out)
 
     def test_history_covers_other_branches(self):
         self.put("干净")
