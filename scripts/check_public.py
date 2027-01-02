@@ -10,8 +10,8 @@
 
 用法：
   python3 scripts/check_public.py              扫描已跟踪和已暂存的文件
-  python3 scripts/check_public.py --history [提交]
-                                               扫描该提交或标签的全部历史：改动、提交说明、作者邮箱和标签说明；
+  python3 scripts/check_public.py --history [提交 [远端分支或标签名]]
+                                               扫描该提交或标签的全部历史：改动、提交说明、作者邮箱和标签说明；给了名字就连名字一起查；
                                                不给提交时扫描本机所有分支和标签
   python3 scripts/check_public.py --path 目录  扫描任意目录（如下载回来的日志）
 提交和推送前自动扫描（每个克隆运行一次）：git config core.hooksPath .githooks
@@ -40,9 +40,12 @@ B, E = r"(?<![A-Za-z0-9_])", r"(?![A-Za-z0-9_])"
 RULES = [
     # 一键导入、转换链接里的地址是编码过的：%3A 是 :，%2F 是 /，%3F 是 ?，%26 是 &，%3D 是 =，可能不止编码一次
     ("订阅地址", re.compile(
-        r"https?(?::|%(?:25)*3A)(?:/|%(?:25)*2F){2}\S{0,2000}?"
-        r"(?:(?:[?&]|&amp;|%(?:25)*(?:3F|26))(?:access_token|token|key|secret|password|uuid)(?:=|%(?:25)*3D)"
-        r"|(?:/|%(?:25)*2F)(?:sub|subscribe|s|link)(?:/|%(?:25)*2F))[\w.~%-]{8,}", re.I)),
+        # JSON 里 / 可能写成 \/，& 可能写成 \u0026
+        r"https?(?::|%(?:25)*3A)(?:\\?/|%(?:25)*2F){2}\S{0,2000}?"
+        r"(?:(?:[?&]|&amp;|\\u0026|%(?:25)*(?:3F|26))(?:access_token|token|key|secret|password|uuid)(?:=|%(?:25)*3D)"
+        r"|(?:/|%(?:25)*2F)(?:sub|subscribe|s)(?:\\?/|%(?:25)*2F))[\w.~%-]{8,}"
+        # link 是常见目录名，后面是一长串字母数字才算，免得误拦普通文档链接
+        r"|https?://\S{0,2000}?/link/[A-Za-z0-9]{12,}(?![\w.-])", re.I)),
     ("节点链接", re.compile(B + r"(?:vless|vmess|trojan|ssr?|hysteria2?|hy2|tuic)://[\w%]", re.I)),
     ("UUID", re.compile(B + r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}" + E, re.I)),
     ("私钥", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY")),
@@ -64,10 +67,12 @@ def public_ipv6(text, m):
         addr = addr[:-1]                              # “地址: 说明”里的冒号
     if "::" not in addr:
         addr = ":".join(addr.split(":")[:8])          # 第 9 段是端口
-    try:
-        return ipaddress.IPv6Address(addr).is_global
-    except ValueError:
-        return False
+    for a in (addr, addr.rpartition(":")[0]):         # 缩写地址后面直接跟五位端口时，去掉最后一段再认一次
+        try:
+            return ipaddress.IPv6Address(a).is_global
+        except ValueError:
+            continue
+    return False
 
 
 def findings(text, deny):
@@ -118,10 +123,10 @@ def file_lines(paths, read=lambda p: Path(p).read_bytes()):
             yield f"{p}:{i}", line
 
 
-def history_lines(rev):
+def history_lines(rev=None, name=""):
     # 带说明的标签有自己的作者邮箱和说明，git log 只看得到它指向的提交
     if rev:
-        refs = [f"{git('cat-file', '-t', rev).strip()} {git('rev-parse', rev).strip()} "]
+        refs = [f"{git('cat-file', '-t', rev).strip()} {git('rev-parse', rev).strip()} {name}"]
     else:
         refs = git("for-each-ref", "--format=%(objecttype) %(objectname) %(refname)").splitlines()
     for ref in refs:
@@ -159,7 +164,7 @@ def history_lines(rev):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     g = ap.add_mutually_exclusive_group()
-    g.add_argument("--history", nargs="?", const="", metavar="提交")
+    g.add_argument("--history", nargs="*", metavar="提交")
     g.add_argument("--path", type=Path)
     a = ap.parse_args()
     deny = []
@@ -167,12 +172,14 @@ def main():
         deny = [w.strip().lower() for w in DENYLIST.read_text("utf-8").splitlines() if w.strip() and not w.startswith("#")]
     else:
         print("[注意] 没有本地黑名单，只做通用检查")
+    if a.history and len(a.history) > 2:
+        ap.error("--history 最多给一个提交和一个名字")
     if a.path:
         if not a.path.is_dir():
             ap.error(f"没有这个目录：{a.path}")
         lines = file_lines(sorted(p for p in a.path.rglob("*") if p.is_file() and ".git" not in p.parts))
     elif a.history is not None:
-        lines = history_lines(a.history)
+        lines = history_lines(*a.history)
     else:
         os.chdir(git("rev-parse", "--show-toplevel").strip())
         lines = file_lines((p for p in git("ls-files", "--cached", "-z").split("\0") if p), index_blob)
