@@ -13,7 +13,7 @@ KS_PLIST="/Library/LaunchDaemons/$KS_PLIST_NAME"
 KS_STATUS=/var/run/clash-killswitch.status           # 每 10 秒自检一次后重写，所有人可读；设置和名单本身只有 root 能读
 KS_CLT_PY=/Library/Developer/CommandLineTools/usr/bin/python3
 KS_SLEEP=1
-KS_TMP=''; KS_LEFT=''; KS_FAILED=0; KS_INT=0; KS_SINCE=0
+KS_TMP=''; KS_LEFT=''; KS_FAILED=0; KS_INT=0; KS_SINCE=0; KS_UNFIT=0
 
 killswitch_cleanup() { if [ -n "$KS_TMP" ]; then rm -rf "$KS_TMP"; KS_TMP=''; fi; }
 
@@ -70,11 +70,48 @@ ks_upgrade_guard() {
 # 导出断网开关的三个文件，记下导出时打印的校验值。之后不重算：临时目录归用户所有，重算就发现不了中途被改
 ks_export() {
   local out
+  killswitch_cleanup   # 可能是第二次导出：升级前先导出过一次，用来查节点地址
   KS_TMP=$(mktemp -d) || return 1
   out=$("$1" killswitch-files --out "$KS_TMP" || true)
   ks_listed() { printf '%s\n' "$out" | awk -v f="/$1" 'length($1) == 64 && substr($0, length($0) - length(f) + 1) == f {print $1; exit}'; }
   KS_SHA_BIN=$(ks_listed killswitch-root); KS_SHA_PLIST=$(ks_listed "$KS_PLIST_NAME"); KS_SHA_INST=$(ks_listed install-root.sh)
   [ -n "$KS_SHA_BIN" ] && [ -n "$KS_SHA_PLIST" ] && [ -n "$KS_SHA_INST" ]
+}
+
+# 查 Clash 节点地址断网开关认不认。认不了时输出“域名节点数 节点总数”或 other；认得了、或没法判断，都不输出。
+# 直接用断网开关自己的解析和校验，不另写一份：两边规则不一致，会拦住本来能用的人。只以当前用户运行，不改任何东西
+ks_node_problem() {
+  "$KS_CLT_PY" -I -c '
+import ipaddress, sys
+m = {"__name__": "ks"}
+exec(compile(open(sys.argv[1], encoding="utf-8").read(), "killswitch-root", "exec"), m)
+def domain(raw):
+    try:
+        ipaddress.ip_network(raw.strip().strip("\"\u0027"), strict=False)
+    except ValueError:
+        return True
+    return False
+servers = []
+try:
+    servers, excludes, device = m["parse_clash_yaml"](open(sys.argv[2], encoding="utf-8", errors="replace").read())
+    m["validate_clash"](servers, excludes, device)
+except m["KillswitchError"]:
+    n = sum(map(domain, servers))
+    print("%d %d" % (n, len(servers)) if n else "other")
+' "$KS_TMP/killswitch-root" "$DATA/clash-verge.yaml" 2>/dev/null || true
+}
+
+# 节点地址认不了就不往下问：否则要装完、输过密码，到生成放行名单时才发现用不了
+ks_fit() {
+  local r
+  r=$(ks_node_problem)
+  case "$r" in
+    '') return 0 ;;
+    other) r='Clash 配置里有它认不了的地址，例如节点地址是内网地址' ;;
+    *) r="Clash 有 ${r#* } 个节点，其中 ${r% *} 个的地址是域名，而它只能按 IP 地址放行节点" ;;
+  esac
+  KS_UNFIT=1; ks_unready "现在的节点用不了断网开关：${r}。换成节点地址是公网 IP 的订阅后再来"
+  return 1
 }
 
 ks_same() { [ "$(ks_sha "$KILLSWITCH_BIN")" = "$KS_SHA_BIN" ] && [ "$(ks_sha "$KS_PLIST")" = "$KS_SHA_PLIST" ]; }
@@ -253,6 +290,8 @@ setup_killswitch() {
   if [ ! -f "$DATA/clash-verge.yaml" ]; then ks_unready 'Clash 还没有运行过，请先装好并导入配置'; return 0; fi
 
   if [ ! -e "$KILLSWITCH_BIN" ]; then
+    # 取不出文件时这里不说，同意安装后还会再取一次并说明
+    if ks_export "$cmd"; then ks_fit || return 0; fi
     if ! ask_no '是否安装整机断网开关？打开后 Clash 一退出，整台电脑都上不了外网。这一步只安装，打不打开下面再问'; then
       decline '已选择不安装断网开关'; return 0
     fi
@@ -275,7 +314,6 @@ setup_killswitch() {
     ok '断网开关已安装（没有改变开关状态）'
     ks_wait "$KS_SINCE" || { ks_problem '已装好，但 30 秒内没有自检，稍后重新运行'; return 0; }
   fi
-  killswitch_cleanup
 
   case "$(ks_get clash_config)" in
     ok|missing) ;;
@@ -286,6 +324,7 @@ setup_killswitch() {
     'ok '[1-9]*) ;;
     *)
       if ! ks_can_ask; then ks_problem '已装好，还没有设置完，要在终端里运行'; return 0; fi
+      if [ "$fresh" = 0 ]; then ks_fit || return 0; fi
       if [ "$fresh" = 0 ] && ! ask_no '断网开关装好了但还没有设置完，是否接着做？'; then decline '断网开关没有设置完'; return 0; fi
       ks_configure || return 0 ;;
   esac
@@ -296,6 +335,7 @@ setup_killswitch() {
 # 结尾清单里“可选”的部分
 ks_optional() {
   local s=''
+  if [ "$KS_UNFIT" = 1 ]; then return 0; fi   # 前面已说明用不了，不再建议去装
   if [ ! -e "$KILLSWITCH_BIN" ]; then s='没有安装'
   elif [ "$(ks_get intent)" != on ]; then s='没有打开'
   elif [ "$(ks_get dns_guard.enabled)" != true ]; then

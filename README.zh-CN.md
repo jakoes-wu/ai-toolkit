@@ -87,6 +87,7 @@ python3 scripts/export_clash_config.py    # 写到 ~/ai-toolkit-private/clash-co
 Clash 不能正常工作时，agent-net-guard 只装不打开；multi-claude、multi-codex 除非明确选“是”，否则不装。
 
 **整机断网开关（可选）**：打开后 Clash 一退出，整台电脑都上不了外网。完整安装的最后会问要不要装，直接回车和 `--yes` 都是不装。
+它只能按 IP 地址放行 Clash 节点，订阅里有节点的地址是域名时用不了，脚本会先检查并说明。
 打开后脚本会马上确认能不能上网，不通就自动关回。以后要装或打开，运行 `bash install.sh --killswitch`。
 
 ## 测过什么

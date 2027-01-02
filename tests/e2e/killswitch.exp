@@ -1,4 +1,4 @@
-# 模拟用户补装断网开关：同意安装、接着设置、确认名单，但不打开。用法：expect killswitch.exp <install.sh>
+# 模拟用户补装断网开关：同意安装、接着设置、确认名单，但不打开。用法：expect killswitch.exp <install.sh> <核对名单时的回答>
 # 退出码与脚本相同；出现没料到的提问为 98，超时为 99。绝不能答应“打开”：测试机会和 GitHub 断开
 set timeout 180
 set bad 0
@@ -6,7 +6,7 @@ spawn /bin/bash [lindex $argv 0] --killswitch
 expect {
   -re {是否打开断网开关[^\n]*\[y/N\]} { send "n\r"; exp_continue }
   -re {(是否安装整机断网开关|还没有设置完)[^\n]*\[y/N\]} { send "y\r"; exp_continue }
-  -re {(输入 yes 继续：|Type yes to continue: )} { send "yes\r"; exp_continue }
+  -re {(输入 yes 继续：|Type yes to continue: )} { send "[lindex $argv 1]\r"; exp_continue }
   -re {\[(y/N|Y/n)\]} { puts "DRIVE_UNEXPECTED"; set bad 98; send "n\r"; exp_continue }
   timeout { puts "DRIVE_TIMEOUT"; exit 99 }
   eof {}

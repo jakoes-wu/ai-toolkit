@@ -26,17 +26,24 @@ newterm 'codex-work --version'; want 'codex-work 能启动' "$?" 0
 elif [ "$2" = killswitch ]; then
 # 真实安装断网开关，但不打开：打开后测试机的出口会被拦住
 KS=/usr/local/libexec/clash-killswitch/killswitch-root; PL=/Library/LaunchDaemons/io.github.jakoes-wu.clash-killswitch.plist
-ks() { out=$(/usr/bin/expect "$(dirname "$0")/killswitch.exp" "$1" 2>&1); rc=$?; echo "$out"; }
+ks() { out=$(/usr/bin/expect "$(dirname "$0")/killswitch.exp" "$1" "$2" 2>&1); rc=$?; echo "$out"; }
 has() { case "$out" in *"$2"*) want "$1" 有 有 ;; *) want "$1" 没有 有 ;; esac; }
 st() { plutil -extract "$1" raw -o - /var/run/clash-killswitch.status 2>&1; }
 want '开始时没有装' "$([ -e "$KS" ] && echo 有 || echo 没有)" 没有
-echo '--- 节点不是公网地址：装好后停在名单这一步'
-ks "$1"; want '名单做不出来时退出码' "$rc" 1; has '说明停在哪一步' '还没有生成放行名单'
-want '没有打开' "$(st intent)" off
-echo '--- 换成公网地址后重跑，接着设置'
 # 断网开关只读这份文件，Clash 已经在运行、不会重新读它；名单从不生效，地址用哪个都行
-sed -i '' 's/server: 127\.0\.0\.1$/server: 1.1.1.1/' "$HOME/Library/Application Support/io.github.clash-verge-rev.clash-verge-rev/clash-verge.yaml"
-ks "$1"; want '接着设置的退出码' "$rc" 0; has '问过是否接着做' '是否接着做'; has '问过是否打开' '是否打开断网开关'
+Y="$HOME/Library/Application Support/io.github.clash-verge-rev.clash-verge-rev/clash-verge.yaml"
+node() { sed -i '' "s/server: $1\$/server: $2/" "$Y"; want "节点地址换成 $2" "$(grep -c "server: $2\$" "$Y")" 1; }
+echo '--- 断网开关认不了节点地址：不问、不装'
+ks "$1" yes; want '节点是内网地址时退出码' "$rc" 1; has '说明原因' '例如节点地址是内网地址'
+node '127\.0\.0\.1' demo.example.com
+ks "$1" yes; want '节点是域名时退出码' "$rc" 1; has '说明是域名' '有 1 个节点，其中 1 个的地址是域名'
+want '都没有装' "$([ -e "$KS" ] && echo 有 || echo 没有)" 没有
+echo '--- 换成公网地址，装好后核对名单时不同意'
+node 'demo\.example\.com' 1.1.1.1
+ks "$1" no; want '没同意名单时退出码' "$rc" 1; has '说明停在哪一步' '还没有生成放行名单'
+want '没有打开' "$(st intent)" off
+echo '--- 重跑，接着设置'
+ks "$1" yes; want '接着设置的退出码' "$rc" 0; has '问过是否接着做' '是否接着做'; has '问过是否打开' '是否打开断网开关'
 want '仍然没有打开' "$(st intent)" off; want '放行名单 1 条' "$(st allow)" 1
 want '程序归 root 所有' "$(stat -f '%Su:%Sg %Lp' "$KS")" 'root:wheel 755'
 d=$(mktemp -d); "$HOME/.local/bin/agent-net-guard-setup" killswitch-files --out "$d" >/dev/null
@@ -47,7 +54,7 @@ want '自检之后看到 Clash 用户已设好' "$(st clash_config)" ok   # 这�
 want '没有装拦截规则' "$(sudo pfctl -a com.apple/clash-killswitch -s rules 2>/dev/null | wc -l | tr -d ' ')" 0
 curl -4 -s -m 15 --noproxy '*' https://api.ipify.org >/dev/null; want '仍能上网' "$?" 0
 echo '--- 再跑一次'
-ks "$1"; want '再跑退出码' "$rc" 0; has '不重复安装' '断网开关已安装，是最新的'; want '还是没有打开' "$(st intent)" off
+ks "$1" yes; want '再跑退出码' "$rc" 0; has '不重复安装' '断网开关已安装，是最新的'; want '还是没有打开' "$(st intent)" off
 else
 echo '--- 关掉 TUN'
 api -X PATCH http://localhost/configs -d '{"tun":{"enable":false}}'; sleep 3

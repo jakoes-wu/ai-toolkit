@@ -378,6 +378,24 @@ ks; want '都做完后重跑什么也不做' "$RC $(did)$(count '^问：')" '0 0
 want '确认上网时不走代理、不读用户的 curl 设置' "$(grep -vc -- '^-q .*--noproxy \*' "$S/net")" 0
 ks_env; answers y y y; ks; want '一次全部打开' "$RC $(st intent) $(st dns_guard.enabled)" '0 on true'
 
+# 节点地址断网开关认不了：不问、不装。真正的解析规则在 agent-net-guard 里，这里换成一份最小的，端到端测试用真的
+ks_env; cat > "$K/pkg/killswitch-root" <<'KS'
+class KillswitchError(Exception): pass
+def parse_clash_yaml(text): return text.split(), [], "utun1024"
+def validate_clash(servers, excludes, device):
+    for s in servers:
+        if not s.strip("'").startswith("192.0.2."): raise KillswitchError(s)
+KS
+PRE="$PRE; KS_CLT_PY=/usr/bin/python3"
+nodes() { echo "$1" > "$K/data/clash-verge.yaml"; answers n; ks; }
+nodes "192.0.2.1 hk.example.com 'jp.example.com'"; want '节点是域名：不问不装' "$RC $(did)$(count '^问：')" '1 0'; has '节点是域名：说明' '有 3 个节点，其中 2 个的地址是域名'
+nodes '127.0.0.1'; want '节点是内网地址：不问不装' "$RC $(did)$(count '^问：')" '1 0'; has '节点是内网地址：说明' '例如节点地址是内网地址'
+nodes "192.0.2.1 '192.0.2.2'"; has '节点都是 IP：照常问' '问：是否安装整机断网开关'
+echo 'raise SystemExit(3)' > "$K/pkg/killswitch-root"; nodes hk.example.com; has '查不出来时照常问' '问：是否安装整机断网开关'
+echo 'class KillswitchError(Exception): pass
+def parse_clash_yaml(text): raise KillswitchError(text)' > "$K/pkg/killswitch-root"; answers n; part 'setup_killswitch; ks_optional; echo "没做成 $KS_FAILED"'
+want '完整安装时只说明，结尾不再建议去装' "$RC $(count '^问：')$(count '暂不处理断网开关')$(count '可选，没有安装')$(count '没做成 0')" '0 0101'
+
 installed; answers y; touch "$S/neterr"; ks; want '打开后不通：自动关回' "$RC $(did) $(st intent)" '1 on|off| off'; has '不通：说明' '打开后上不了网，已关回'; hasnt '不通：不接着问' '是否打开查号码保护'
 installed; answers y; touch "$S/neterr"; echo 1 > "$S/st.offfail"; ks; want '第一次关回失败，第二次成功' "$RC $(did) $(st intent)" '1 on|off|off| off'; has '最终关回' '已关回'
 installed; answers y; touch "$S/neterr"; echo 2 > "$S/st.offfail"; ks; want '两次都关不回' "$RC $(st intent)" '1 on'; has '醒目提示' '[不通过] 断网开关可能仍开着'; has '清单里给关闭命令' 'killswitch-root off（断网开关可能仍开着）'
@@ -412,7 +430,8 @@ for s in HUP INT QUIT TERM TSTP; do kill -"$s" "$p"; done; wait "$p"; want '打�
 else
 ks_env; answers y; touch "$S/tamper"; ks; want '校验值对不上：不安装，暂存目录删掉' "$RC $(did) $(ls -d "$K/stg" 2>/dev/null)" '1  '; has '校验值不符：说明' 'killswitch-root 的校验值对不上'
 ks_env; answers y; touch "$S/noyes"; ks; want '名单没输 yes' "$RC $(st intent)" '1 off'; has '没输 yes：记进清单' '还没有生成放行名单'
-rm "$S/noyes"; answers y n; ks; want '重跑接着做' "$RC $(did) $(st allow)" '0 reload| 1'
+P="$PRE"; PRE="$PRE; ks_node_problem() { echo '1 1'; }"; rm "$S/noyes"; answers y; ks; want '没设置完、节点又用不了：不接着问' "$RC $(did)$(count '^问：')" '1 0'; PRE="$P"
+answers y n; ks; want '重跑接着做' "$RC $(did) $(st allow)" '0 reload| 1'
 ks_env; answers y; touch "$S/noyes"; ks; touch "$S/nokey"; ks; want '没有键盘时不做设置' "$RC $(did)" '1 '
 installed; echo '# 新版' >> "$K/pkg/killswitch-root"; ks; want '程序不同、没同意更新' "$RC $(did)" '0 '; has '问更新' '是否更新'
 answers y n; ks; want '更新：不重做设置' "$RC $(did)" '0 安装|'
