@@ -1,5 +1,5 @@
 #!/bin/bash
-# 装完后的核对（真实 Clash）。前置条件：install.sh 已完整跑过一遍。用法：bash tests/e2e/verify.sh <install.sh> basic|toggle
+# 装完后的核对（真实 Clash）。前置条件：install.sh 已完整跑过一遍。用法：bash tests/e2e/verify.sh <install.sh> basic|killswitch|toggle
 set -uo pipefail
 bad=0; S=/var/run/clash-verge-service/users/$(id -u)/verge-mihomo.sock
 want() { if [ "$2" = "$3" ]; then echo "PASS $1"; else echo "FAIL $1: 期望 $3，实际 $2"; bad=1; fi; }
@@ -23,6 +23,30 @@ want '新终端 codex 经过守护' "$(newterm 'whence -p codex' | tail -1)" "$H
 want '新终端里两个补全已登记' "$(newterm 'print -r -- "@@${_comps[install.sh]} ${_comps[multi-codex]}"' | sed -n 's/^@@//p')" '_ai_toolkit_install _multi_codex'
 newterm 'claude-work --version'; want 'claude-work 能启动' "$?" 0
 newterm 'codex-work --version'; want 'codex-work 能启动' "$?" 0
+elif [ "$2" = killswitch ]; then
+# 真实安装断网开关，但不打开：打开后测试机的出口会被拦住
+KS=/usr/local/libexec/clash-killswitch/killswitch-root; PL=/Library/LaunchDaemons/io.github.jakoes-wu.clash-killswitch.plist
+ks() { out=$(/usr/bin/expect "$(dirname "$0")/killswitch.exp" "$1" 2>&1); rc=$?; echo "$out"; }
+has() { case "$out" in *"$2"*) want "$1" 有 有 ;; *) want "$1" 没有 有 ;; esac; }
+st() { plutil -extract "$1" raw -o - /var/run/clash-killswitch.status 2>&1; }
+want '开始时没有装' "$([ -e "$KS" ] && echo 有 || echo 没有)" 没有
+echo '--- 节点不是公网地址：装好后停在名单这一步'
+ks "$1"; want '名单做不出来时退出码' "$rc" 1; has '说明停在哪一步' '还没有生成放行名单'
+want '没有打开' "$(st intent)" off
+echo '--- 换成公网地址后重跑，接着设置'
+# 断网开关只读这份文件，Clash 已经在运行、不会重新读它；名单从不生效，地址用哪个都行
+sed -i '' 's/server: 127\.0\.0\.1$/server: 1.1.1.1/' "$HOME/Library/Application Support/io.github.clash-verge-rev.clash-verge-rev/clash-verge.yaml"
+ks "$1"; want '接着设置的退出码' "$rc" 0; has '问过是否接着做' '是否接着做'; has '问过是否打开' '是否打开断网开关'
+want '仍然没有打开' "$(st intent)" off; want '放行名单 1 条' "$(st allow)" 1; want 'Clash 用户已设好' "$(st clash_config)" ok
+want '程序归 root 所有' "$(stat -f '%Su:%Sg %Lp' "$KS")" 'root:wheel 755'
+d=$(mktemp -d); "$HOME/.local/bin/agent-net-guard-setup" killswitch-files --out "$d" >/dev/null
+want '程序与工具自带的一致' "$(shasum -a 256 < "$KS")" "$(shasum -a 256 < "$d/killswitch-root")"
+want '后台程序与工具自带的一致' "$(shasum -a 256 < "$PL")" "$(shasum -a 256 < "$d/$(basename "$PL")")"; rm -rf "$d"
+want '后台自检在运行' "$(a=$(st checked_at); sleep 25; [ "$(st checked_at)" -gt "$a" ] && echo 是 || echo 否)" 是
+want '没有装拦截规则' "$(sudo pfctl -a com.apple/clash-killswitch -s rules 2>/dev/null | wc -l | tr -d ' ')" 0
+curl -4 -s -m 15 --noproxy '*' https://api.ipify.org >/dev/null; want '仍能上网' "$?" 0
+echo '--- 再跑一次'
+ks "$1"; want '再跑退出码' "$rc" 0; has '不重复安装' '断网开关已安装，是最新的'; want '还是没有打开' "$(st intent)" off
 else
 echo '--- 关掉 TUN'
 api -X PATCH http://localhost/configs -d '{"tun":{"enable":false}}'; sleep 3

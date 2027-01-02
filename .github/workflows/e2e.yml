@@ -69,13 +69,15 @@ jobs:
           grep '运行结束' ~/Library/Logs/ai-toolkit/install-*.log
       - name: 核对
         run: set -o pipefail; $RUN /bin/bash tests/e2e/verify.sh "$PWD/install.sh" basic 2>&1 | tee out/2-basic.log
+      - name: 装断网开关，不打开
+        run: set -o pipefail; $RUN /bin/bash tests/e2e/verify.sh "$PWD/install.sh" killswitch 2>&1 | tee out/3-killswitch.log
       # 开关流量接管会弄断测试机与 GitHub 的连接，状态可能报不回去，所以放最后，结果以上传的文件为准
       - name: 开关流量接管
-        run: set -o pipefail; $RUN /bin/bash tests/e2e/verify.sh "$PWD/install.sh" toggle 2>&1 | tee out/3-toggle.log
+        run: set -o pipefail; $RUN /bin/bash tests/e2e/verify.sh "$PWD/install.sh" toggle 2>&1 | tee out/4-toggle.log
       - name: 现场信息
         if: always()
         run: |
-          exec > out/4-info.log 2>&1
+          exec > out/5-info.log 2>&1
           cp ~/Library/Logs/ai-toolkit/install-*.log out/ || true   # 脚本自己记的安装日志
           cat /tmp/watchdog.log || true; tail -30 /tmp/node.log || true
           tail -n 40 "$HOME/Library/Application Support/io.github.clash-verge-rev.clash-verge-rev/logs/"*.log || true
