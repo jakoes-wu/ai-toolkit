@@ -69,7 +69,7 @@ jobs:
           grep '运行结束' ~/Library/Logs/ai-toolkit/install-*.log
       - name: 核对
         run: set -o pipefail; $RUN /bin/bash tests/e2e/verify.sh "$PWD/install.sh" basic 2>&1 | tee out/2-basic.log
-      - name: 装断网开关，不打开
+      - name: 装断网开关；打开后不通要自动关回
         run: set -o pipefail; $RUN /bin/bash tests/e2e/verify.sh "$PWD/install.sh" killswitch 2>&1 | tee out/3-killswitch.log
       # 开关流量接管会弄断测试机与 GitHub 的连接，状态可能报不回去，所以放最后，结果以上传的文件为准
       - name: 开关流量接管

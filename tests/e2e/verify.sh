@@ -24,9 +24,9 @@ want '新终端里两个补全已登记' "$(newterm 'print -r -- "@@${_comps[ins
 newterm 'claude-work --version'; want 'claude-work 能启动' "$?" 0
 newterm 'codex-work --version'; want 'codex-work 能启动' "$?" 0
 elif [ "$2" = killswitch ]; then
-# 真实安装断网开关，但不打开：打开后测试机的出口会被拦住
+# 真实安装断网开关。先测只装不开；最后打开：本地代理的出口会被拦住，正好是“打开后上不了网”，应当自动关回
 KS=/usr/local/libexec/clash-killswitch/killswitch-root; PL=/Library/LaunchDaemons/io.github.jakoes-wu.clash-killswitch.plist
-ks() { out=$(/usr/bin/expect "$(dirname "$0")/killswitch.exp" "$1" "$2" 2>&1); rc=$?; echo "$out"; }
+ks() { out=$(/usr/bin/expect "$(dirname "$0")/killswitch.exp" "$1" "$2" "${3:-}" 2>&1); rc=$?; echo "$out"; }
 has() { case "$out" in *"$2"*) want "$1" 有 有 ;; *) want "$1" 没有 有 ;; esac; }
 st() { plutil -extract "$1" raw -o - /var/run/clash-killswitch.status 2>&1; }
 want '开始时没有装' "$([ -e "$KS" ] && echo 有 || echo 没有)" 没有
@@ -55,6 +55,23 @@ want '没有装拦截规则' "$(sudo pfctl -a com.apple/clash-killswitch -s rule
 curl -4 -s -m 15 --noproxy '*' https://api.ipify.org >/dev/null; want '仍能上网' "$?" 0
 echo '--- 再跑一次'
 ks "$1" yes; want '再跑退出码' "$rc" 0; has '不重复安装' '断网开关已安装，是最新的'; want '还是没有打开' "$(st intent)" off
+L=/var/log/clash-killswitch.log
+rules() { sudo pfctl -a com.apple/clash-killswitch -s rules 2>/dev/null | wc -l | tr -d ' '; }
+onoff() { tail -n "+$((n + 1))" "$L" | grep -oE '\] (on|off)$' | tr -d '] ' | tr '\n' ' '; }   # 这次开了、关了几回
+back() {   # 关回之后：状态、规则、上网都要恢复
+  want "$1：日志里先开后关" "$(onoff)" 'on off '; want "$1：已关回" "$(st intent)" off; want "$1：拦截规则已清空" "$(rules)" 0
+  curl -4 -s -m 15 --noproxy '*' https://api.ipify.org >/dev/null; want "$1：恢复上网" "$?" 0
+}
+echo '--- 打开后上不了网，应当自动关回'
+n=$(wc -l < "$L"); ks "$1" yes open
+want '不通时退出码' "$rc" 1; has '不通时说明' '断网开关打开后上不了网，已关回'; back 不通
+echo '--- 确认能不能上网时关掉终端窗口，也应当关回'
+n=$(wc -l < "$L"); ks "$1" yes hangup; has '关窗口时正在确认' DRIVE_HANGUP
+want '关窗口时开关是打开的' "$(st intent)" on
+for _ in $(seq 40); do [ "$(st intent)" = on ] || break; sleep 1; done
+back 关窗口
+if [ "$(st intent)" != off ]; then echo '没有自动关回，由测试关掉'; sudo "$KS" off; fi
+tail -n 20 "$L"
 else
 echo '--- 关掉 TUN'
 api -X PATCH http://localhost/configs -d '{"tun":{"enable":false}}'; sleep 3
