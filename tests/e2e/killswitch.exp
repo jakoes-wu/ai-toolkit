@@ -1,13 +1,13 @@
 # 模拟用户补装断网开关。用法：expect killswitch.exp <install.sh> <核对名单时的回答> [open|hangup]
 # 缺省不打开；open 答应打开；hangup 答应打开，在确认能不能上网时关掉终端窗口。打开后测试机会短暂断网，等它自动关回
-# 退出码与脚本相同；出现没料到的提问为 98，超时为 99；hangup 时为 0
+# 退出码与脚本相同；出现没料到的提问为 98，超时为 99；hangup 时为 0。exit 会等脚本结束，所以关窗口那一刻开关的状态在这里当场记下
 set timeout 180
 set bad 0
 set mode [lindex $argv 2]
 spawn /bin/bash [lindex $argv 0] --killswitch
 expect {
   -re {是否打开断网开关[^\n]*\[y/N\]} { if {$mode eq ""} { send "n\r" } else { send "y\r" }; exp_continue }
-  -re {正在确认能不能上网} { if {$mode eq "hangup"} { puts "DRIVE_HANGUP"; close; exit 0 }; exp_continue }
+  -re {正在确认能不能上网} { if {$mode eq "hangup"} { close; puts "DRIVE_HANGUP [exec plutil -extract intent raw -o - /var/run/clash-killswitch.status]"; exit 0 }; exp_continue }
   -re {(是否安装整机断网开关|还没有设置完)[^\n]*\[y/N\]} { send "y\r"; exp_continue }
   -re {(输入 yes 继续：|Type yes to continue: )} { send "[lindex $argv 1]\r"; exp_continue }
   -re {\[(y/N|Y/n)\]} { puts "DRIVE_UNEXPECTED"; set bad 98; send "n\r"; exp_continue }

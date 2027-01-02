@@ -66,8 +66,8 @@ echo '--- 打开后上不了网，应当自动关回'
 n=$(wc -l < "$L"); ks "$1" yes open
 want '不通时退出码' "$rc" 1; has '不通时说明' '断网开关打开后上不了网，已关回'; back 不通
 echo '--- 确认能不能上网时关掉终端窗口，也应当关回'
-n=$(wc -l < "$L"); ks "$1" yes hangup; has '关窗口时正在确认' DRIVE_HANGUP
-want '关窗口时开关是打开的' "$(st intent)" on
+n=$(wc -l < "$L"); ks "$1" yes hangup; has '关窗口时开关是打开的' 'DRIVE_HANGUP on'
+case "$out" in *正在关回*) want '窗口是在关回之前关掉的' 否 是 ;; *) want '窗口是在关回之前关掉的' 是 是 ;; esac
 for _ in $(seq 40); do [ "$(st intent)" = on ] || break; sleep 1; done
 back 关窗口
 if [ "$(st intent)" != off ]; then echo '没有自动关回，由测试关掉'; sudo "$KS" off; fi
