@@ -119,7 +119,9 @@ fresh; fake_curl; src; part "download $U \"\$HOME/got\"; download https://f.com/
 fresh; fake_curl; src 300000000; plan slow
 env HOME="$H" PATH="$H/.local/bin:/usr/bin:/bin" ROOT="$ROOT" /bin/bash -c 'set -Eeuo pipefail; . "$ROOT/lib/common.sh"; . "$ROOT/lib/download.sh"; trap download_cleanup EXIT; download '"$U"' ""' > "$T/slow.log" 2>&1 & p=$!
 sleep 3; part "download $U ''"; want '另一个安装在下同一个文件时停下' "$RC $(running)" '1 有'; has '说明原因' '另一个安装正在下载'; want '不动别人的占用' "$(find "$H/Library" -name '*.lock' | wc -l | tr -d ' ')" 1
-sleep 1; kill -TERM "$p"; wait "$p"; OUT=$(cat "$T/slow.log")
+# 等提示出现再结束：机器忙时进度刷新很慢，固定等 1 秒会误报失败
+for _ in $(seq 100); do if grep -q '秒没有新数据' "$T/slow.log"; then break; fi; sleep 0.2; done
+kill -TERM "$p"; wait "$p"; OUT=$(cat "$T/slow.log")
 has '太慢时提示要多久' '预计还要'; has '没有数据时提示' '秒没有新数据'; has '提示换节点' '在 Clash 里换个节点'
 n=$(count '较慢'); want '同样的提示不刷屏' "$([ "$n" -le 4 ] && echo 是 || echo "否，$n 次")" 是
 want '中途结束后没有残留进程' "$(running)" 无; want '中途结束后保留已下载的部分' "$(partial)" 1
@@ -289,7 +291,7 @@ stub sw_vers 'echo 13.0'; part platform_check; hasnt '13 不提醒' '要求 macO
 # 工具环境坏了：文件还在，但跑不起来
 broken() { logenv; admin; rm "$H/.local/bin/multi-codex"; d="$H/.local/share/ai-toolkit/envs/multi-codex/bin"; mkdir -p "$d"; for i in python3 multi-codex; do printf '#!/bin/bash\nexit 1\n' > "$d/$i"; chmod +x "$d/$i"; done; ln -s "$d/multi-codex" "$H/.local/bin/multi-codex"; }
 broken; run --check --only multi-codex; want '只检查时报不通过' "$RC" 1; has '说明怎么修' 'multi-codex 装了但不能用'
-broken; stub clash 'exit 0'; run --dry-run --only multi-codex; want '预览不会中途报错' "$RC" 0; hasnt '没有误报' '[失败]'; has '预览会重装' '将执行：安装 multi-codex'
+broken; run --dry-run --only multi-codex; want '预览不会中途报错' "$RC" 0; hasnt '没有误报' '[失败]'; has '预览会重装' '将执行：安装 multi-codex'
 
 # 结尾清单
 DONE='agent-net-guard() { :; }; multi-claude() { :; }; multi-codex() { :; }; clash_installed() { return 0; }; has_profile() { return 0; }; real_cmd() { echo /x; }; GUARD_ON=1; KILLSWITCH_BIN=/bin/sh'
